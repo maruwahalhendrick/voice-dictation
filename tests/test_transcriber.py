@@ -1,0 +1,137 @@
+import copy
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import httpx
+
+from voice_dictation.config import DEFAULT_CONFIG
+from voice_dictation.transcriber import (
+    TranscriptionError,
+    build_prompt,
+    transcribe_audio,
+    transcribe_with_provider,
+)
+
+
+def _mock_response(status_code: int, json_body: dict | None = None, text: str = "") -> MagicMock:
+    resp = MagicMock()
+    resp.status_code = status_code
+    resp.text = text or (str(json_body) if json_body else "")
+    resp.json.return_value = json_body or {}
+    return resp
+
+
+class TestTranscriber(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.audio = Path(self.tmp.name) / "sample.wav"
+        self.audio.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 64)
+        self.cfg = copy.deepcopy(DEFAULT_CONFIG)
+        self.glossary = ["Hermes", "AGY", "NeuralKats", "Forged Lavente"]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_build_prompt_includes_glossary_and_strict_output_rule(self):
+        prompt = build_prompt(self.glossary, mode="natural_clean")
+        self.assertIn("NeuralKats", prompt)
+        self.assertIn("Forged Lavente", prompt)
+        self.assertIn("ONLY", prompt)
+
+    def test_gemini_flash_lite_uses_generate_content_endpoint(self):
+        captured = {}
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            captured["url"] = url
+            captured["headers"] = headers
+            captured["json"] = json
+            return _mock_response(
+                200,
+                {
+                    "candidates": [
+                        {"content": {"parts": [{"text": "Bro, cek repo NeuralKats."}]}}
+                    ]
+                },
+            )
+
+        with patch("httpx.post", side_effect=fake_post), patch(
+            "voice_dictation.transcriber.resolve_api_key", return_value="fake-gem-key"
+        ):
+            res = transcribe_with_provider("gemini", self.audio, self.glossary, self.cfg)
+            self.assertEqual(res.text, "Bro, cek repo NeuralKats.")
+            self.assertEqual(res.provider, "gemini")
+            self.assertIn("gemini-3.5-flash-lite:generateContent", captured["url"])
+            self.assertEqual(captured["headers"]["x-goog-api-key"], "fake-gem-key")
+
+    def test_gemini_transcribe_model_uses_interactions_endpoint(self):
+        self.cfg["gemini"]["model"] = "gemini-3.5-transcribe"
+        captured = {}
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            captured["url"] = url
+            captured["json"] = json
+            return _mock_response(
+                200,
+                {
+                    "steps": [
+                        {"type": "model_output", "content": [{"type": "text", "text": "Halo dunia."}]}
+                    ]
+                },
+            )
+
+        with patch("httpx.post", side_effect=fake_post), patch(
+            "voice_dictation.transcriber.resolve_api_key", return_value="fake-gem-key"
+        ):
+            res = transcribe_with_provider("gemini", self.audio, self.glossary, self.cfg)
+            self.assertEqual(res.text, "Halo dunia.")
+            self.assertTrue(captured["url"].endswith("/v1beta/interactions"))
+            self.assertEqual(captured["json"]["model"], "gemini-3.5-transcribe")
+
+    def test_nvidia_adapter_disables_thinking_and_parses_content(self):
+        captured = {}
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            captured["url"] = url
+            captured["json"] = json
+            return _mock_response(
+                200,
+                {"choices": [{"message": {"content": "Check repo Hermes."}}]},
+            )
+
+        with patch("httpx.post", side_effect=fake_post), patch(
+            "voice_dictation.transcriber.resolve_api_key", return_value="fake-nv-key"
+        ):
+            res = transcribe_with_provider("nvidia", self.audio, self.glossary, self.cfg)
+            self.assertEqual(res.text, "Check repo Hermes.")
+            self.assertEqual(captured["json"]["chat_template_kwargs"], {"enable_thinking": False})
+
+    def test_fallback_chain_moves_from_failed_gemini_to_nvidia(self):
+        def fake_post(url, headers=None, json=None, timeout=None):
+            if "googleapis.com" in url:
+                raise httpx.ConnectError("network down")
+            return _mock_response(
+                200,
+                {"choices": [{"message": {"content": "Fallback transcript ok."}}]},
+            )
+
+        with patch("httpx.post", side_effect=fake_post), patch(
+            "voice_dictation.transcriber.resolve_api_key",
+            side_effect=lambda p, **kw: "fake-key",
+        ), patch("time.sleep"):
+            res = transcribe_audio(self.audio, self.glossary, self.cfg)
+            self.assertEqual(res.provider, "nvidia")
+            self.assertEqual(res.text, "Fallback transcript ok.")
+
+    def test_all_providers_failing_raises_aggregated_error(self):
+        self.cfg["provider_chain"] = ["gemini", "nvidia"]
+        with patch("voice_dictation.transcriber.resolve_api_key", return_value=None):
+            with self.assertRaises(TranscriptionError) as ctx:
+                transcribe_audio(self.audio, self.glossary, self.cfg)
+            self.assertIn("gemini", str(ctx.exception))
+            self.assertIn("nvidia", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
