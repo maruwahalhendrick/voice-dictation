@@ -1,0 +1,287 @@
+"""CLI entrypoint for voice-dictate (toggle, retry, test-file, benchmark, doctor)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from voice_dictation.config import (
+    DEFAULT_CONFIG_DIR,
+    DEFAULT_STATE_DIR,
+    load_config,
+    load_glossary,
+    resolve_api_key,
+)
+from voice_dictation.injector import copy_to_clipboard, inject_text, notify, play_cue
+from voice_dictation.recorder import (
+    DEFAULT_LAST_AUDIO_PATH,
+    RecorderError,
+    RecordingTooShortError,
+    is_recording,
+    start_recording,
+    stop_recording,
+    toggle_lock,
+)
+from voice_dictation.transcriber import (
+    TranscriptResult,
+    TranscriptionError,
+    transcribe_audio,
+    transcribe_with_provider,
+)
+
+
+def append_history(
+    result: TranscriptResult,
+    *,
+    duration_sec: float | None = None,
+    state_dir: Path = DEFAULT_STATE_DIR,
+) -> None:
+    """Append a compact metadata + transcript record to history.jsonl."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    record = {
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "provider": result.provider,
+        "model": result.model,
+        "elapsed_sec": round(result.elapsed_sec, 3),
+        "audio_duration_sec": round(duration_sec, 2) if duration_sec is not None else None,
+        "text": result.text,
+    }
+    with open(state_dir / "history.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def _deliver_result(result: TranscriptResult, cfg: dict, duration_sec: float | None, state_dir: Path) -> None:
+    icfg = cfg["injector"]
+    append_history(result, duration_sec=duration_sec, state_dir=state_dir)
+    pasted = inject_text(
+        result.text,
+        auto_paste=bool(icfg.get("auto_paste", True)),
+        restore_clipboard=bool(icfg.get("restore_clipboard", False)),
+        paste_delay_ms=int(icfg.get("paste_delay_ms", 80)),
+    )
+    play_cue("done", enabled=bool(icfg.get("sound_feedback", True)))
+    preview = result.text[:90] + ("..." if len(result.text) > 90 else "")
+    if pasted:
+        notify(
+            f"Dictation selesai ({result.elapsed_sec:.1f}s · {result.provider})",
+            preview,
+            enabled=bool(icfg.get("notify", True)),
+        )
+    else:
+        copied = copy_to_clipboard(result.text)
+        msg = "Disalin ke clipboard (tekan Ctrl+V)" if copied else preview
+        notify(
+            f"Dictation siap ({result.elapsed_sec:.1f}s · {result.provider})",
+            msg,
+            enabled=bool(icfg.get("notify", True)),
+        )
+
+
+def cmd_toggle(
+    *,
+    config_dir: Path = DEFAULT_CONFIG_DIR,
+    state_dir: Path = DEFAULT_STATE_DIR,
+    provider_override: str | None = None,
+) -> int:
+    cfg = load_config(config_dir=config_dir)
+    glossary = load_glossary(config_dir=config_dir)
+    icfg = cfg["injector"]
+    rcfg = cfg["recorder"]
+    notify_on = bool(icfg.get("notify", True))
+    sound_on = bool(icfg.get("sound_feedback", True))
+
+    try:
+        with toggle_lock():
+            if not is_recording():
+                start_recording(
+                    sample_rate=int(rcfg.get("sample_rate", 16000)),
+                    channels=int(rcfg.get("channels", 1)),
+                    max_duration_sec=int(rcfg.get("max_duration_sec", 120)),
+                )
+                play_cue("start", enabled=sound_on)
+                notify("Merekam suara...", "Tekan shortcut lagi untuk selesai.", enabled=notify_on, timeout_ms=4000)
+                return 0
+
+            audio_path, duration = stop_recording(
+                min_duration_sec=float(rcfg.get("min_duration_sec", 0.4)),
+            )
+    except RecordingTooShortError:
+        notify("Rekaman terlalu singkat", "Dibatalkan (tidak mengirim ke API).", enabled=notify_on)
+        return 0
+    except RecorderError as exc:
+        play_cue("error", enabled=sound_on)
+        notify("Error rekam audio", str(exc), enabled=notify_on)
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    notify("Memproses transkrip...", f"Durasi {duration:.1f}s", enabled=notify_on, timeout_ms=10000)
+    try:
+        result = transcribe_audio(
+            audio_path,
+            glossary,
+            cfg,
+            provider_override=provider_override,
+            config_dir=config_dir,
+        )
+    except TranscriptionError as exc:
+        play_cue("error", enabled=sound_on)
+        notify("Transkripsi gagal", "Audio disimpan. Jalankan: voice-dictate retry", enabled=notify_on, timeout_ms=4000)
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    _deliver_result(result, cfg, duration, state_dir)
+    print(result.text)
+    return 0
+
+
+def cmd_retry(
+    *,
+    config_dir: Path = DEFAULT_CONFIG_DIR,
+    state_dir: Path = DEFAULT_STATE_DIR,
+    provider_override: str | None = None,
+    last_audio_path: Path = DEFAULT_LAST_AUDIO_PATH,
+) -> int:
+    if not last_audio_path.is_file():
+        print(f"Tidak ada file audio terakhir di {last_audio_path}", file=sys.stderr)
+        return 1
+    cfg = load_config(config_dir=config_dir)
+    glossary = load_glossary(config_dir=config_dir)
+    try:
+        result = transcribe_audio(
+            last_audio_path,
+            glossary,
+            cfg,
+            provider_override=provider_override,
+            config_dir=config_dir,
+        )
+    except TranscriptionError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    _deliver_result(result, cfg, None, state_dir)
+    print(result.text)
+    return 0
+
+
+def cmd_test_file(
+    audio_path: Path,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+    config_dir: Path = DEFAULT_CONFIG_DIR,
+) -> int:
+    if not audio_path.is_file():
+        print(f"File tidak ditemukan: {audio_path}", file=sys.stderr)
+        return 1
+    cfg = load_config(config_dir=config_dir)
+    glossary = load_glossary(config_dir=config_dir)
+    result = transcribe_audio(
+        audio_path,
+        glossary,
+        cfg,
+        provider_override=provider,
+        model_override=model,
+        config_dir=config_dir,
+    )
+    print(f"[{result.provider} / {result.model}] {result.elapsed_sec:.2f}s")
+    print(result.text)
+    return 0
+
+
+def cmd_benchmark(audio_path: Path, *, config_dir: Path = DEFAULT_CONFIG_DIR) -> int:
+    if not audio_path.is_file():
+        print(f"File tidak ditemukan: {audio_path}", file=sys.stderr)
+        return 1
+    cfg = load_config(config_dir=config_dir)
+    glossary = load_glossary(config_dir=config_dir)
+    targets = [
+        ("gemini", cfg["gemini"].get("model", "gemini-3.5-flash-lite")),
+        ("gemini", cfg["gemini"].get("transcribe_model", "gemini-3.5-transcribe")),
+        ("nvidia", cfg["nvidia"].get("model")),
+        ("local-whisper", None),
+    ]
+    print(f"Benchmarking: {audio_path}")
+    print("-" * 78)
+    for provider, model in targets:
+        label = f"{provider}:{model or 'faster-whisper-base'}"
+        try:
+            res = transcribe_with_provider(
+                provider,
+                audio_path,
+                glossary,
+                cfg,
+                model_override=model,
+                config_dir=config_dir,
+            )
+            print(f"[PASS] {res.elapsed_sec:5.2f}s | {label}")
+            print(f"       -> {res.text}")
+        except Exception as exc:
+            print(f"[FAIL] ----- | {label} -> {exc}")
+    return 0
+
+
+def cmd_doctor(*, config_dir: Path = DEFAULT_CONFIG_DIR) -> int:
+    cfg = load_config(config_dir=config_dir)
+    glossary = load_glossary(config_dir=config_dir)
+    print("=== voice-dictate doctor ===")
+    print(f"Config dir     : {config_dir}")
+    print(f"Provider chain : {cfg['provider_chain']}")
+    print(f"Glossary terms : {len(glossary)} terms")
+    print("\n-- System binaries --")
+    for binary in ("ffmpeg", "pw-record", "arecord", "xclip", "xsel", "xdotool", "notify-send", "paplay"):
+        path = shutil.which(binary)
+        status = f"OK ({path})" if path else "MISSING"
+        print(f"  {binary:12s}: {status}")
+    print("\n-- Providers --")
+    for prov in ("gemini", "nvidia", "openai-whisper"):
+        has_key = bool(resolve_api_key(prov, config_dir=config_dir))
+        print(f"  {prov:14s}: {'KEY OK' if has_key else 'NO KEY'}")
+    lcfg = cfg["local_whisper"]
+    lw_ok = Path(lcfg["python_bin"]).is_file() and Path(lcfg["model_dir"]).is_dir()
+    print(f"  {'local-whisper':14s}: {'READY' if lw_ok else 'MISSING'}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="voice-dictate", description="Low-latency multi-provider voice dictation")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_toggle = sub.add_parser("toggle", help="Start or stop recording and auto-paste transcript")
+    p_toggle.add_argument("--provider", default=None, help="Force a specific provider")
+
+    p_retry = sub.add_parser("retry", help="Retry transcription on last captured audio")
+    p_retry.add_argument("--provider", default=None, help="Force a specific provider")
+
+    p_test = sub.add_parser("test-file", help="Transcribe a WAV/OGG file and print output")
+    p_test.add_argument("audio_file", type=Path)
+    p_test.add_argument("--provider", default=None)
+    p_test.add_argument("--model", default=None)
+
+    p_bench = sub.add_parser("benchmark", help="Benchmark all configured providers on one audio file")
+    p_bench.add_argument("audio_file", type=Path)
+
+    sub.add_parser("doctor", help="Check audio tools, X11 utilities, and provider credentials")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "toggle":
+        return cmd_toggle(provider_override=args.provider)
+    if args.command == "retry":
+        return cmd_retry(provider_override=args.provider)
+    if args.command == "test-file":
+        return cmd_test_file(args.audio_file, provider=args.provider, model=args.model)
+    if args.command == "benchmark":
+        return cmd_benchmark(args.audio_file)
+    if args.command == "doctor":
+        return cmd_doctor()
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
