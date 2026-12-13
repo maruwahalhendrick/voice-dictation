@@ -1,0 +1,9 @@
+[project]
+name = "voice-dictation"
+version = "0.1.0"
+description = "Zero-idle-RAM, low-latency multi-provider voice dictation for Linux Mint X11"
+requires-python = ">=3.11"
+dependencies = ["httpx"]
+
+[project.scripts]
+voice-dictate = "voice_dictation.cli:main"
