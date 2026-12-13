@@ -3,18 +3,63 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import dataclasses
 import json
+import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import httpx
 
 from voice_dictation.config import resolve_api_key
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+AUDIO_MIME_TYPES = {
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".mp4": "audio/mp4",
+    ".flac": "audio/flac",
+    ".webm": "audio/webm",
+    ".aac": "audio/aac",
+}
+
+
+def detect_audio_mime(audio_path: Path) -> str:
+    return AUDIO_MIME_TYPES.get(audio_path.suffix.lower(), "audio/wav")
+
+
+@contextlib.contextmanager
+def _ensure_wav_or_mp3(audio_path: Path) -> Iterator[tuple[Path, str]]:
+    """Convert non-WAV/MP3 audio (e.g. Telegram .ogg/.oga) to temp 16kHz mono WAV for NVIDIA input_audio."""
+    ext = audio_path.suffix.lower().lstrip(".")
+    if ext in ("wav", "mp3"):
+        yield audio_path, ext
+        return
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        yield audio_path, ext or "wav"
+        return
+    with tempfile.TemporaryDirectory(prefix="vd-conv-") as tmpdir:
+        wav_path = Path(tmpdir) / "converted.wav"
+        res = subprocess.run(
+            [ffmpeg, "-y", "-loglevel", "error", "-i", str(audio_path), "-ac", "1", "-ar", "16000", str(wav_path)],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        if res.returncode == 0 and wav_path.is_file():
+            yield wav_path, "wav"
+        else:
+            yield audio_path, ext or "wav"
 
 
 class TranscriptionError(RuntimeError):
@@ -113,7 +158,7 @@ def _transcribe_gemini(
     mode = gcfg.get("mode", "natural_clean")
     prompt = build_prompt(glossary, mode=mode)
     audio_b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
-    mime_type = "audio/wav" if audio_path.suffix.lower() == ".wav" else "audio/ogg"
+    mime_type = detect_audio_mime(audio_path)
 
     headers = {
         "Content-Type": "application/json",
@@ -199,32 +244,32 @@ def _transcribe_nvidia(
     enable_thinking = bool(ncfg.get("enable_thinking", False))
     prompt = build_prompt(glossary, mode=cfg["gemini"].get("mode", "natural_clean"))
 
-    audio_b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
-    fmt = audio_path.suffix.lstrip(".").lower() or "wav"
+    with _ensure_wav_or_mp3(audio_path) as (ready_path, fmt):
+        audio_b64 = base64.b64encode(ready_path.read_bytes()).decode("ascii")
 
-    payload = {
-        "model": model,
-        "max_tokens": 512,
-        "temperature": 0,
-        "chat_template_kwargs": {"enable_thinking": enable_thinking},
-        "messages": [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": prompt},
-                    {"type": "input_audio", "input_audio": {"data": audio_b64, "format": fmt}},
-                ],
-            }
-        ],
-    }
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+        payload = {
+            "model": model,
+            "max_tokens": 512,
+            "temperature": 0,
+            "chat_template_kwargs": {"enable_thinking": enable_thinking},
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "input_audio", "input_audio": {"data": audio_b64, "format": fmt}},
+                    ],
+                }
+            ],
+        }
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
 
-    t0 = time.monotonic()
-    resp = _post_with_retry(f"{base_url}/chat/completions", headers=headers, json_body=payload, timeout=timeout)
-    elapsed = time.monotonic() - t0
+        t0 = time.monotonic()
+        resp = _post_with_retry(f"{base_url}/chat/completions", headers=headers, json_body=payload, timeout=timeout)
+        elapsed = time.monotonic() - t0
     if resp.status_code != 200:
         raise TranscriptionError(f"NVIDIA NIM HTTP {resp.status_code}: {resp.text[:200]}")
 

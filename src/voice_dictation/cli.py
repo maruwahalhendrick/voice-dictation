@@ -171,6 +171,7 @@ def cmd_test_file(
     *,
     provider: str | None = None,
     model: str | None = None,
+    raw: bool = False,
     config_dir: Path = DEFAULT_CONFIG_DIR,
 ) -> int:
     if not audio_path.is_file():
@@ -186,7 +187,8 @@ def cmd_test_file(
         model_override=model,
         config_dir=config_dir,
     )
-    print(f"[{result.provider} / {result.model}] {result.elapsed_sec:.2f}s")
+    if not raw:
+        print(f"[{result.provider} / {result.model}] {result.elapsed_sec:.2f}s")
     print(result.text)
     return 0
 
@@ -255,10 +257,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_retry = sub.add_parser("retry", help="Retry transcription on last captured audio")
     p_retry.add_argument("--provider", default=None, help="Force a specific provider")
 
-    p_test = sub.add_parser("test-file", help="Transcribe a WAV/OGG file and print output")
+    p_test = sub.add_parser("test-file", help="Transcribe a WAV/OGG/MP3 file and print output")
     p_test.add_argument("audio_file", type=Path)
     p_test.add_argument("--provider", default=None)
     p_test.add_argument("--model", default=None)
+    p_test.add_argument("--raw", action="store_true", help="Print only the transcript text (for Hermes/scripts)")
 
     p_bench = sub.add_parser("benchmark", help="Benchmark all configured providers on one audio file")
     p_bench.add_argument("audio_file", type=Path)
@@ -275,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "retry":
         return cmd_retry(provider_override=args.provider)
     if args.command == "test-file":
-        return cmd_test_file(args.audio_file, provider=args.provider, model=args.model)
+        return cmd_test_file(args.audio_file, provider=args.provider, model=args.model, raw=args.raw)
     if args.command == "benchmark":
         return cmd_benchmark(args.audio_file)
     if args.command == "doctor":

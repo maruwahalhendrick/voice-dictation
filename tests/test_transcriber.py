@@ -10,6 +10,7 @@ from voice_dictation.config import DEFAULT_CONFIG
 from voice_dictation.transcriber import (
     TranscriptionError,
     build_prompt,
+    detect_audio_mime,
     transcribe_audio,
     transcribe_with_provider,
 )
@@ -123,6 +124,12 @@ class TestTranscriber(unittest.TestCase):
             res = transcribe_audio(self.audio, self.glossary, self.cfg)
             self.assertEqual(res.provider, "nvidia")
             self.assertEqual(res.text, "Fallback transcript ok.")
+
+    def test_detect_audio_mime_handles_telegram_ogg_and_mp3(self):
+        self.assertEqual(detect_audio_mime(Path("voice.ogg")), "audio/ogg")
+        self.assertEqual(detect_audio_mime(Path("voice.oga")), "audio/ogg")
+        self.assertEqual(detect_audio_mime(Path("clip.mp3")), "audio/mpeg")
+        self.assertEqual(detect_audio_mime(Path("clip.wav")), "audio/wav")
 
     def test_all_providers_failing_raises_aggregated_error(self):
         self.cfg["provider_chain"] = ["gemini", "nvidia"]
