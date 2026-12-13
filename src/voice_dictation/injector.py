@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import time
 from pathlib import Path
+from typing import Iterable
 
 TERMINAL_CLASSES = {
     "gnome-terminal",
@@ -43,12 +45,22 @@ SOUND_FILES = {
 }
 
 
-def is_terminal_window(window_class: str) -> bool:
-    """Return True if the active X11 WM_CLASS belongs to a terminal emulator."""
-    return window_class.strip().lower() in TERMINAL_CLASSES
+def parse_xprop_wm_class(xprop_output: str) -> list[str]:
+    """Extract quoted class names from `xprop -id <wid> WM_CLASS` output."""
+    if "=" not in xprop_output:
+        return []
+    rhs = xprop_output.split("=", 1)[1]
+    return [m.strip() for m in re.findall(r'"([^"]*)"', rhs) if m.strip()]
 
 
-def paste_shortcut_for_class(window_class: str) -> str:
+def is_terminal_window(window_class: str | Iterable[str]) -> bool:
+    """Return True if any active X11 WM_CLASS entry belongs to a terminal emulator."""
+    if isinstance(window_class, str):
+        return window_class.strip().lower() in TERMINAL_CLASSES
+    return any(c.strip().lower() in TERMINAL_CLASSES for c in window_class)
+
+
+def paste_shortcut_for_class(window_class: str | Iterable[str]) -> str:
     """Choose Ctrl+Shift+V for terminals and Ctrl+V for standard GUI apps."""
     return "ctrl+shift+v" if is_terminal_window(window_class) else "ctrl+v"
 
@@ -108,21 +120,32 @@ def copy_to_clipboard(text: str) -> bool:
     return False
 
 
-def get_active_window_class() -> str:
-    """Query active X11 window class via xdotool."""
+def get_active_window_classes() -> list[str]:
+    """Query active X11 window WM_CLASS strings using xdotool + xprop."""
     xdotool = shutil.which("xdotool")
-    if not xdotool:
-        return ""
-    res = subprocess.run(
-        [xdotool, "getactivewindow", "getwindowclassname"],
+    xprop = shutil.which("xprop")
+    if not xdotool or not xprop:
+        return []
+    win_res = subprocess.run(
+        [xdotool, "getactivewindow"],
         capture_output=True,
         text=True,
         timeout=2,
         check=False,
     )
-    if res.returncode != 0:
-        return ""
-    return res.stdout.strip()
+    wid = win_res.stdout.strip()
+    if win_res.returncode != 0 or not wid:
+        return []
+    prop_res = subprocess.run(
+        [xprop, "-id", wid, "WM_CLASS"],
+        capture_output=True,
+        text=True,
+        timeout=2,
+        check=False,
+    )
+    if prop_res.returncode != 0:
+        return []
+    return parse_xprop_wm_class(prop_res.stdout)
 
 
 def inject_text(
@@ -148,8 +171,8 @@ def inject_text(
     if not xdotool:
         return False
 
-    window_class = get_active_window_class()
-    shortcut = paste_shortcut_for_class(window_class)
+    window_classes = get_active_window_classes()
+    shortcut = paste_shortcut_for_class(window_classes)
     if paste_delay_ms > 0:
         time.sleep(paste_delay_ms / 1000.0)
 

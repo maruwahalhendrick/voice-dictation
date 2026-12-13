@@ -231,7 +231,7 @@ def cmd_doctor(*, config_dir: Path = DEFAULT_CONFIG_DIR) -> int:
     print(f"Provider chain : {cfg['provider_chain']}")
     print(f"Glossary terms : {len(glossary)} terms")
     print("\n-- System binaries --")
-    for binary in ("ffmpeg", "pw-record", "arecord", "xclip", "xsel", "xdotool", "notify-send", "paplay"):
+    for binary in ("ffmpeg", "pw-record", "arecord", "xclip", "xsel", "xdotool", "xprop", "notify-send", "paplay"):
         path = shutil.which(binary)
         status = f"OK ({path})" if path else "MISSING"
         print(f"  {binary:12s}: {status}")
