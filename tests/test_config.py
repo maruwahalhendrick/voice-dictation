@@ -19,16 +19,16 @@ class TestConfig(unittest.TestCase):
             cfg_dir = Path(tmp)
             cfg = load_config(config_dir=cfg_dir)
             self.assertEqual(cfg["provider_chain"], ["gemini", "nvidia", "local-whisper"])
-            self.assertEqual(cfg["gemini"]["model"], "gemini-3.5-flash-lite")
+            self.assertEqual(cfg["gemini"]["model"], "gemini-3.5-transcribe")
             self.assertTrue((cfg_dir / "config.json").exists())
 
             # Partial override should preserve untouched defaults
             (cfg_dir / "config.json").write_text(
-                json.dumps({"gemini": {"model": "gemini-3.5-transcribe"}}),
+                json.dumps({"gemini": {"model": "gemini-3.5-flash-lite"}}),
                 encoding="utf-8",
             )
             cfg2 = load_config(config_dir=cfg_dir)
-            self.assertEqual(cfg2["gemini"]["model"], "gemini-3.5-transcribe")
+            self.assertEqual(cfg2["gemini"]["model"], "gemini-3.5-flash-lite")
             self.assertEqual(cfg2["gemini"]["timeout_sec"], 20)
             self.assertEqual(cfg2["nvidia"]["enable_thinking"], False)
 

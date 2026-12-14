@@ -84,6 +84,8 @@ def build_record_command(
             str(channels),
             "-ar",
             str(sample_rate),
+            "-af",
+            "highpass=f=80",
             "-c:a",
             "pcm_s16le",
             "-t",

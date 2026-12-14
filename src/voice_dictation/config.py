@@ -16,8 +16,8 @@ DEFAULT_HERMES_ENV = Path.home() / ".hermes" / ".env"
 DEFAULT_CONFIG: dict[str, Any] = {
     "provider_chain": ["gemini", "nvidia", "local-whisper"],
     "gemini": {
-        "model": "gemini-3.5-flash-lite",
-        "transcribe_model": "gemini-3.5-transcribe",
+        "model": "gemini-3.5-transcribe",
+        "transcribe_model": "gemini-3.5-flash-lite",
         "mode": "natural_clean",
         "timeout_sec": 20,
     },

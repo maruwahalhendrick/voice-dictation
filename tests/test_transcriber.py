@@ -42,6 +42,7 @@ class TestTranscriber(unittest.TestCase):
         self.assertIn("ONLY", prompt)
 
     def test_gemini_flash_lite_uses_generate_content_endpoint(self):
+        self.cfg["gemini"]["model"] = "gemini-3.5-flash-lite"
         captured = {}
 
         def fake_post(url, headers=None, json=None, timeout=None):
