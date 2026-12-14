@@ -200,8 +200,9 @@ def cmd_benchmark(audio_path: Path, *, config_dir: Path = DEFAULT_CONFIG_DIR) ->
     cfg = load_config(config_dir=config_dir)
     glossary = load_glossary(config_dir=config_dir)
     targets = [
-        ("gemini", cfg["gemini"].get("model", "gemini-3.5-flash-lite")),
-        ("gemini", cfg["gemini"].get("transcribe_model", "gemini-3.5-transcribe")),
+        ("gemini", cfg["gemini"].get("model", "gemini-3.5-transcribe")),
+        ("gemini", cfg["gemini"].get("transcribe_model", "gemini-3.5-flash-lite")),
+        ("nvidia-whisper", None),
         ("nvidia", cfg["nvidia"].get("model")),
         ("local-whisper", None),
     ]
@@ -238,7 +239,7 @@ def cmd_doctor(*, config_dir: Path = DEFAULT_CONFIG_DIR) -> int:
         status = f"OK ({path})" if path else "MISSING"
         print(f"  {binary:12s}: {status}")
     print("\n-- Providers --")
-    for prov in ("gemini", "nvidia", "openai-whisper"):
+    for prov in ("gemini", "nvidia-whisper", "nvidia", "openai-whisper"):
         has_key = bool(resolve_api_key(prov, config_dir=config_dir))
         print(f"  {prov:14s}: {'KEY OK' if has_key else 'NO KEY'}")
     lcfg = cfg["local_whisper"]

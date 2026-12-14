@@ -9,6 +9,8 @@ import httpx
 from voice_dictation.config import DEFAULT_CONFIG
 from voice_dictation.transcriber import (
     TranscriptionError,
+    _decode_riva_recognize_response,
+    _encode_riva_recognize_request,
     build_prompt,
     detect_audio_mime,
     transcribe_audio,
@@ -109,7 +111,28 @@ class TestTranscriber(unittest.TestCase):
             self.assertEqual(res.text, "Check repo Hermes.")
             self.assertEqual(captured["json"]["chat_template_kwargs"], {"enable_thinking": False})
 
+    def test_riva_protobuf_encode_and_decode_roundtrip(self):
+        req = _encode_riva_recognize_request(b"\x01\x02\x03\x04", sample_rate=16000, channels=1, language="id")
+        self.assertIn(b"id", req)
+        self.assertIn(b"\x01\x02\x03\x04", req)
+
+        # Build valid Riva RecognizeResponse: field 1 -> field 1 -> field 1 = "Halo bro"
+        def _ld(num: int, payload: bytes) -> bytes:
+            return bytes([(num << 3) | 2, len(payload)]) + payload
+
+        resp = _ld(1, _ld(1, _ld(1, b"Halo bro")))
+        self.assertEqual(_decode_riva_recognize_response(resp), "Halo bro")
+
+    def test_fallback_chain_moves_from_failed_gemini_to_nvidia_whisper(self):
+        with patch("voice_dictation.transcriber._transcribe_gemini", side_effect=TranscriptionError("rate limit")), \
+             patch("voice_dictation.transcriber._transcribe_nvidia_whisper") as mock_nw:
+            mock_nw.return_value = MagicMock(provider="nvidia-whisper", text="Fallback whisper ok.")
+            res = transcribe_audio(self.audio, self.glossary, self.cfg)
+            self.assertEqual(res.provider, "nvidia-whisper")
+            self.assertEqual(res.text, "Fallback whisper ok.")
+
     def test_fallback_chain_moves_from_failed_gemini_to_nvidia(self):
+        self.cfg["provider_chain"] = ["gemini", "nvidia"]
         def fake_post(url, headers=None, json=None, timeout=None):
             if "googleapis.com" in url:
                 raise httpx.ConnectError("network down")

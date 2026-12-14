@@ -18,8 +18,9 @@ class TestConfig(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_dir = Path(tmp)
             cfg = load_config(config_dir=cfg_dir)
-            self.assertEqual(cfg["provider_chain"], ["gemini", "nvidia", "local-whisper"])
+            self.assertEqual(cfg["provider_chain"], ["gemini", "nvidia-whisper", "local-whisper"])
             self.assertEqual(cfg["gemini"]["model"], "gemini-3.5-transcribe")
+            self.assertEqual(cfg["nvidia_whisper"]["language"], "id")
             self.assertTrue((cfg_dir / "config.json").exists())
 
             # Partial override should preserve untouched defaults

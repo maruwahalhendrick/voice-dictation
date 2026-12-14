@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import wave
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -284,6 +285,174 @@ def _transcribe_nvidia(
     return TranscriptResult(text=text, provider="nvidia", model=model, elapsed_sec=elapsed)
 
 
+@contextlib.contextmanager
+def _ensure_pcm_wav(audio_path: Path) -> Iterator[Path]:
+    """Ensure audio is 16kHz mono PCM WAV for NVIDIA Riva gRPC Whisper."""
+    if audio_path.suffix.lower() == ".wav":
+        yield audio_path
+        return
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise TranscriptionError("ffmpeg required to convert non-WAV audio for nvidia-whisper")
+    with tempfile.TemporaryDirectory(prefix="vd-riva-") as tmpdir:
+        wav_path = Path(tmpdir) / "converted.wav"
+        res = subprocess.run(
+            [ffmpeg, "-y", "-loglevel", "error", "-i", str(audio_path), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav_path)],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        if res.returncode != 0 or not wav_path.is_file():
+            raise TranscriptionError(f"ffmpeg conversion failed for nvidia-whisper: {res.stderr.decode(errors='ignore')[:160]}")
+        yield wav_path
+
+
+def _pb_varint(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            break
+    return bytes(out)
+
+
+def _pb_field_varint(num: int, val: int) -> bytes:
+    return _pb_varint((num << 3) | 0) + _pb_varint(val)
+
+
+def _pb_field_bytes(num: int, val: bytes) -> bytes:
+    return _pb_varint((num << 3) | 2) + _pb_varint(len(val)) + val
+
+
+def _encode_riva_recognize_request(pcm: bytes, *, sample_rate: int, channels: int, language: str) -> bytes:
+    """Encode nvidia.riva.asr.RecognizeRequest wire bytes without external riva stubs."""
+    cfg_bytes = (
+        _pb_field_varint(1, 1)  # LINEAR_PCM
+        + _pb_field_varint(2, sample_rate)
+        + _pb_field_bytes(3, language.encode("utf-8"))
+        + _pb_field_varint(4, 1)  # max_alternatives
+        + _pb_field_varint(6, 1)  # enable_automatic_punctuation
+        + _pb_field_varint(8, channels)
+    )
+    return _pb_field_bytes(1, cfg_bytes) + _pb_field_bytes(2, pcm)
+
+
+def _decode_riva_recognize_response(buf: bytes) -> str:
+    """Decode transcript strings from nvidia.riva.asr.RecognizeResponse wire bytes."""
+    def read_varint(data: bytes, idx: int) -> tuple[int, int]:
+        val = shift = 0
+        while idx < len(data):
+            byte = data[idx]
+            idx += 1
+            val |= (byte & 0x7F) << shift
+            if not (byte & 0x80):
+                break
+            shift += 7
+        return val, idx
+
+    def iter_fields(data: bytes):
+        idx = 0
+        while idx < len(data):
+            tag, idx = read_varint(data, idx)
+            fnum, wt = tag >> 3, tag & 7
+            if wt == 0:
+                val, idx = read_varint(data, idx)
+                yield fnum, wt, val
+            elif wt == 2:
+                ln, idx = read_varint(data, idx)
+                yield fnum, wt, data[idx : idx + ln]
+                idx += ln
+            elif wt == 5:
+                yield fnum, wt, data[idx : idx + 4]
+                idx += 4
+            elif wt == 1:
+                yield fnum, wt, data[idx : idx + 8]
+                idx += 8
+            else:
+                break
+
+    transcripts: list[str] = []
+    for f1, wt1, v1 in iter_fields(buf):
+        if f1 == 1 and wt1 == 2:
+            for f2, wt2, v2 in iter_fields(v1):
+                if f2 == 1 and wt2 == 2:
+                    for f3, wt3, v3 in iter_fields(v2):
+                        if f3 == 1 and wt3 == 2:
+                            text = v3.decode("utf-8", errors="replace").strip()
+                            if text:
+                                transcripts.append(text)
+                            break
+                    break
+    return " ".join(transcripts).strip()
+
+
+def _transcribe_nvidia_whisper(
+    audio_path: Path,
+    glossary: list[str],
+    cfg: dict[str, Any],
+    model_override: str | None = None,
+    config_dir: Path | None = None,
+) -> TranscriptResult:
+    try:
+        import grpc
+    except ImportError as exc:
+        raise TranscriptionError("grpc package is required for nvidia-whisper") from exc
+
+    api_key = resolve_api_key("nvidia-whisper", config_dir=config_dir)
+    if not api_key:
+        raise TranscriptionError("NVIDIA_API_KEY not found in env, .env, or ~/.hermes/.env")
+
+    nwcfg = cfg.get("nvidia_whisper", {})
+    target = nwcfg.get("grpc_target", "grpc.nvcf.nvidia.com:443")
+    function_id = model_override or nwcfg.get("function_id", "b702f636-f60c-4a3d-a6f4-f3568c13bd7d")
+    language = nwcfg.get("language", "id")
+    timeout = float(nwcfg.get("timeout_sec", 30))
+
+    with _ensure_pcm_wav(audio_path) as wav_path:
+        with wave.open(str(wav_path), "rb") as wf:
+            sample_rate = wf.getframerate()
+            channels = wf.getnchannels()
+            pcm = wf.readframes(wf.getnframes())
+
+    req_bytes = _encode_riva_recognize_request(
+        pcm,
+        sample_rate=sample_rate,
+        channels=channels,
+        language=language,
+    )
+    metadata = [
+        ("function-id", function_id),
+        ("authorization", f"Bearer {api_key}"),
+    ]
+
+    t0 = time.monotonic()
+    with grpc.secure_channel(target, grpc.ssl_channel_credentials()) as chan:
+        call = chan.unary_unary(
+            "/nvidia.riva.asr.RivaSpeechRecognition/Recognize",
+            request_serializer=lambda x: x,
+            response_deserializer=lambda x: x,
+        )
+        try:
+            resp_bytes = call(req_bytes, metadata=metadata, timeout=timeout)
+        except grpc.RpcError as exc:
+            raise TranscriptionError(f"NVIDIA NIM Whisper gRPC {exc.code()}: {exc.details()}") from exc
+    elapsed = time.monotonic() - t0
+
+    text = _clean_output(_decode_riva_recognize_response(resp_bytes))
+    if not text:
+        raise TranscriptionError("NVIDIA NIM Whisper returned empty transcript")
+    return TranscriptResult(
+        text=text,
+        provider="nvidia-whisper",
+        model=f"openai/whisper-large-v3 ({language})",
+        elapsed_sec=elapsed,
+    )
+
+
 def _transcribe_openai_whisper(
     audio_path: Path,
     glossary: list[str],
@@ -401,6 +570,7 @@ def transcribe_with_provider(
     """Transcribe audio with one explicitly selected provider."""
     adapters = {
         "gemini": _transcribe_gemini,
+        "nvidia-whisper": _transcribe_nvidia_whisper,
         "nvidia": _transcribe_nvidia,
         "openai-whisper": _transcribe_openai_whisper,
         "local-whisper": _transcribe_local_whisper,
@@ -431,7 +601,7 @@ def transcribe_audio(
         )
 
     errors: list[str] = []
-    for provider in cfg.get("provider_chain", ["gemini", "nvidia", "local-whisper"]):
+    for provider in cfg.get("provider_chain", ["gemini", "nvidia-whisper", "local-whisper"]):
         try:
             return transcribe_with_provider(
                 provider,

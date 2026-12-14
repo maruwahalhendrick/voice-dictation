@@ -14,12 +14,18 @@ DEFAULT_STATE_DIR = Path.home() / ".local" / "state" / "voice-dictation"
 DEFAULT_HERMES_ENV = Path.home() / ".hermes" / ".env"
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "provider_chain": ["gemini", "nvidia", "local-whisper"],
+    "provider_chain": ["gemini", "nvidia-whisper", "local-whisper"],
     "gemini": {
         "model": "gemini-3.5-transcribe",
         "transcribe_model": "gemini-3.5-flash-lite",
         "mode": "natural_clean",
         "timeout_sec": 20,
+    },
+    "nvidia_whisper": {
+        "grpc_target": "grpc.nvcf.nvidia.com:443",
+        "function_id": "b702f636-f60c-4a3d-a6f4-f3568c13bd7d",
+        "language": "id",
+        "timeout_sec": 30,
     },
     "nvidia": {
         "base_url": "https://integrate.api.nvidia.com/v1",
@@ -174,7 +180,7 @@ def resolve_api_key(
                 return val.strip()
         return _read_gemini_keyring()
 
-    if provider == "nvidia":
+    if provider in ("nvidia", "nvidia-whisper"):
         val = os.environ.get("NVIDIA_API_KEY") or local_env.get("NVIDIA_API_KEY")
         if val:
             return val.strip()
