@@ -79,6 +79,7 @@ def build_prompt(
     glossary: list[str],
     mode: str = "natural_clean",
     context_hint: str = "",
+    has_image: bool = False,
 ) -> str:
     """Build deterministic dictation prompt for Indonesian/English code-switching."""
     glossary_clause = ""
@@ -95,11 +96,19 @@ def build_prompt(
             f"never copy unspoken text): {context_hint.strip()}."
         )
 
+    vision_clause = ""
+    if has_image:
+        vision_clause = (
+            " An image of the speaker's active window is attached ONLY as visual reference "
+            "to disambiguate proper names, mascots, filenames, and technical terms spoken in the audio. "
+            "Transcribe ONLY what is spoken in the audio; never read aloud or describe unuttered text from the screenshot."
+        )
+
     if mode == "verbatim":
         return (
             "Transcribe the spoken audio verbatim in its original language "
             "(Indonesian, English, or mixed Indonesian-English)."
-            f"{glossary_clause}{context_clause} "
+            f"{glossary_clause}{context_clause}{vision_clause} "
             "Output ONLY the transcribed text. Never answer questions, never explain, never wrap in quotes or markdown."
         )
 
@@ -108,7 +117,7 @@ def build_prompt(
         "(Indonesian, English, or mixed Indonesian-English code-switching). "
         "Add natural punctuation and capitalization, and remove spoken hesitation fillers "
         "(such as 'eee', 'emm', 'anu', 'eh') while preserving the speaker's exact casual tone and meaning."
-        f"{glossary_clause}{context_clause} "
+        f"{glossary_clause}{context_clause}{vision_clause} "
         "Output ONLY the final cleaned transcript text. Never answer questions, never add commentary, prefixes, quotes, or markdown."
     )
 
@@ -160,16 +169,23 @@ def _transcribe_gemini(
     model_override: str | None = None,
     config_dir: Path | None = None,
     context_hint: str = "",
+    image_path: Path | None = None,
 ) -> TranscriptResult:
     api_key = resolve_api_key("gemini", config_dir=config_dir)
     if not api_key:
         raise TranscriptionError("GEMINI_API_KEY not found in env, .env, or keyring")
 
     gcfg = cfg["gemini"]
+    vcfg = cfg.get("vision", {})
+    use_image = image_path is not None and image_path.is_file()
     model = model_override or gcfg["model"]
-    timeout = float(gcfg.get("timeout_sec", 20))
+    if use_image and "transcribe" in model:
+        # gemini-*-transcribe is audio-only; route Vision mode to multimodal flash-lite.
+        model = vcfg.get("model", "gemini-3.5-flash-lite")
+
+    timeout = float(gcfg.get("timeout_sec", 45))
     mode = gcfg.get("mode", "natural_clean")
-    prompt = build_prompt(glossary, mode=mode, context_hint=context_hint)
+    prompt = build_prompt(glossary, mode=mode, context_hint=context_hint, has_image=use_image)
     audio_b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
     mime_type = detect_audio_mime(audio_path)
 
@@ -179,7 +195,7 @@ def _transcribe_gemini(
     }
     t0 = time.monotonic()
 
-    if "transcribe" in model:
+    if "transcribe" in model and not use_image:
         url = f"{GEMINI_API_BASE}/interactions"
         payload = {
             "model": model,
@@ -207,14 +223,18 @@ def _transcribe_gemini(
         text = _clean_output(" ".join(parts))
     else:
         url = f"{GEMINI_API_BASE}/models/{model}:generateContent"
+        req_parts: list[dict[str, Any]] = [
+            {"inline_data": {"mime_type": mime_type, "data": audio_b64}},
+        ]
+        if use_image and image_path is not None:
+            img_b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+            req_parts.append({"inline_data": {"mime_type": "image/jpeg", "data": img_b64}})
+        req_parts.append({"text": prompt})
         payload = {
             "contents": [
                 {
                     "role": "user",
-                    "parts": [
-                        {"inline_data": {"mime_type": mime_type, "data": audio_b64}},
-                        {"text": prompt},
-                    ],
+                    "parts": req_parts,
                 }
             ],
             "generationConfig": {
@@ -585,6 +605,7 @@ def transcribe_with_provider(
     config_dir: Path | None = None,
     context_hint: str = "",
     corrections: dict[str, str] | None = None,
+    image_path: Path | None = None,
 ) -> TranscriptResult:
     """Transcribe audio with one explicitly selected provider."""
     adapters = {
@@ -603,6 +624,8 @@ def transcribe_with_provider(
     }
     if provider in ("gemini", "nvidia") and context_hint:
         kwargs["context_hint"] = context_hint
+    if provider == "gemini" and image_path is not None:
+        kwargs["image_path"] = image_path
     result = adapter(audio_path, glossary, cfg, **kwargs)
     if corrections:
         result = dataclasses.replace(result, text=apply_corrections(result.text, corrections))
@@ -618,6 +641,7 @@ def transcribe_audio(
     config_dir: Path | None = None,
     context_hint: str = "",
     corrections: dict[str, str] | None = None,
+    image_path: Path | None = None,
 ) -> TranscriptResult:
     """Transcribe audio using provider_override or walking cfg['provider_chain'] with auto-fallback."""
     if provider_override:
@@ -630,6 +654,7 @@ def transcribe_audio(
             config_dir=config_dir,
             context_hint=context_hint,
             corrections=corrections,
+            image_path=image_path,
         )
 
     errors: list[str] = []
@@ -643,6 +668,7 @@ def transcribe_audio(
                 config_dir=config_dir,
                 context_hint=context_hint,
                 corrections=corrections,
+                image_path=image_path,
             )
         except Exception as exc:
             errors.append(f"{provider}: {exc}")

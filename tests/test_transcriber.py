@@ -191,6 +191,37 @@ class TestTranscriber(unittest.TestCase):
             )
             self.assertEqual(res.text, "Buka maskot Katsyaa di proyek ini.")
 
+    def test_gemini_vision_routes_transcribe_model_to_flash_lite_with_image_part(self):
+        captured = {}
+
+        def fake_post(url, *, headers=None, json=None, **kw):
+            captured["url"] = url
+            captured["json"] = json
+            return _mock_response(
+                200,
+                {"candidates": [{"content": {"parts": [{"text": "Buka Katsyaa di browser."}]}}]},
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            jpg = Path(tmp) / "win.jpg"
+            jpg.write_bytes(b"\xff\xd8\xff\xd9")
+            with patch("httpx.post", side_effect=fake_post), patch(
+                "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+            ):
+                res = transcribe_audio(
+                    self.audio,
+                    self.glossary,
+                    self.cfg,
+                    provider_override="gemini",
+                    image_path=jpg,
+                )
+        self.assertIn("gemini-3.5-flash-lite:generateContent", captured["url"])
+        parts = captured["json"]["contents"][0]["parts"]
+        mimes = [p["inline_data"]["mime_type"] for p in parts if "inline_data" in p]
+        self.assertEqual(mimes, ["audio/wav", "image/jpeg"])
+        self.assertIn("never read aloud or describe unuttered text", parts[-1]["text"])
+        self.assertEqual(res.text, "Buka Katsyaa di browser.")
+
 
 if __name__ == "__main__":
     unittest.main()

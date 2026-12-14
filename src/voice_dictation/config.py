@@ -73,6 +73,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
             str(Path.home() / "Forged Lavente" / "03_WIKI" / "projects"),
         ],
     },
+    "vision": {
+        "enabled": True,
+        "model": "gemini-3.5-flash-lite",
+        "max_width": 1024,
+        "jpeg_quality": 6,
+        "extra_sensitive_patterns": [],
+    },
 }
 
 DEFAULT_GLOSSARY: list[str] = [

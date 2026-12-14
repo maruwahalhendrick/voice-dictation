@@ -26,6 +26,7 @@ from voice_dictation.recorder import (
     RecorderError,
     RecordingTooShortError,
     is_recording,
+    read_state,
     start_recording,
     stop_recording,
     toggle_lock,
@@ -35,6 +36,11 @@ from voice_dictation.transcriber import (
     TranscriptionError,
     transcribe_audio,
     transcribe_with_provider,
+)
+from voice_dictation.vision import (
+    DEFAULT_SENSITIVE_PATTERNS,
+    VisionCaptureResult,
+    capture_active_window_jpeg,
 )
 
 
@@ -58,7 +64,29 @@ def append_history(
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def _deliver_result(result: TranscriptResult, cfg: dict, duration_sec: float | None, state_dir: Path) -> None:
+def _capture_vision_if_requested(cfg: dict, ctx: DictationContext, *, enabled: bool) -> VisionCaptureResult:
+    vcfg = cfg.get("vision", {})
+    if not enabled or not vcfg.get("enabled", True):
+        return VisionCaptureResult(image_path=None, skipped_reason="disabled")
+    extra = vcfg.get("extra_sensitive_patterns", [])
+    patterns = [*DEFAULT_SENSITIVE_PATTERNS, *(str(p) for p in extra if str(p).strip())]
+    return capture_active_window_jpeg(
+        app_class=ctx.app_class,
+        window_title=ctx.window_title,
+        max_width=int(vcfg.get("max_width", 1024)),
+        jpeg_quality=int(vcfg.get("jpeg_quality", 6)),
+        sensitive_patterns=patterns,
+    )
+
+
+def _deliver_result(
+    result: TranscriptResult,
+    cfg: dict,
+    duration_sec: float | None,
+    state_dir: Path,
+    *,
+    vision_used: bool = False,
+) -> None:
     icfg = cfg["injector"]
     append_history(result, duration_sec=duration_sec, state_dir=state_dir)
     pasted = inject_text(
@@ -69,9 +97,10 @@ def _deliver_result(result: TranscriptResult, cfg: dict, duration_sec: float | N
     )
     play_cue("done", enabled=bool(icfg.get("sound_feedback", True)))
     preview = result.text[:90] + ("..." if len(result.text) > 90 else "")
+    mode_tag = "Vision · " if vision_used else ""
     if pasted:
         notify(
-            f"Dictation selesai ({result.elapsed_sec:.1f}s · {result.provider})",
+            f"Dictation selesai ({mode_tag}{result.elapsed_sec:.1f}s · {result.provider})",
             preview,
             enabled=bool(icfg.get("notify", True)),
         )
@@ -79,7 +108,7 @@ def _deliver_result(result: TranscriptResult, cfg: dict, duration_sec: float | N
         copied = copy_to_clipboard(result.text)
         msg = "Disalin ke clipboard (tekan Ctrl+V)" if copied else preview
         notify(
-            f"Dictation siap ({result.elapsed_sec:.1f}s · {result.provider})",
+            f"Dictation siap ({mode_tag}{result.elapsed_sec:.1f}s · {result.provider})",
             msg,
             enabled=bool(icfg.get("notify", True)),
         )
@@ -110,6 +139,7 @@ def cmd_toggle(
     config_dir: Path = DEFAULT_CONFIG_DIR,
     state_dir: Path = DEFAULT_STATE_DIR,
     provider_override: str | None = None,
+    vision: bool = False,
 ) -> int:
     cfg = load_config(config_dir=config_dir)
     icfg = cfg["injector"]
@@ -124,11 +154,15 @@ def cmd_toggle(
                     sample_rate=int(rcfg.get("sample_rate", 16000)),
                     channels=int(rcfg.get("channels", 1)),
                     max_duration_sec=int(rcfg.get("max_duration_sec", 300)),
+                    vision=vision,
                 )
                 play_cue("start", enabled=sound_on)
-                notify("Merekam suara...", "Tekan shortcut lagi untuk selesai.", enabled=notify_on, timeout_ms=4000)
+                title = "Merekam suara (Vision)..." if vision else "Merekam suara..."
+                notify(title, "Tekan shortcut lagi untuk selesai.", enabled=notify_on, timeout_ms=4000)
                 return 0
 
+            prev_state = read_state()
+            use_vision = bool(vision or (prev_state and prev_state.vision))
             audio_path, duration = stop_recording(
                 min_duration_sec=float(rcfg.get("min_duration_sec", 0.4)),
             )
@@ -141,13 +175,27 @@ def cmd_toggle(
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    notify("Memproses transkrip...", f"Durasi {duration:.1f}s", enabled=notify_on, timeout_ms=10000)
-    merged_glossary, context_hint, corrections, _ctx = _prepare_vocabulary(
+    merged_glossary, context_hint, corrections, ctx = _prepare_vocabulary(
         cfg,
         config_dir=config_dir,
         state_dir=state_dir,
         include_window=True,
     )
+    vision_cap = _capture_vision_if_requested(cfg, ctx, enabled=use_vision)
+    vision_active = vision_cap.image_path is not None
+
+    if vision_active:
+        notify("Memproses transkrip (Vision)...", f"Durasi {duration:.1f}s", enabled=notify_on, timeout_ms=10000)
+    elif use_vision and vision_cap.skipped_reason.startswith("sensitive:"):
+        notify(
+            "Memproses transkrip (audio saja)...",
+            f"Durasi {duration:.1f}s · Vision dilewati (window sensitif)",
+            enabled=notify_on,
+            timeout_ms=10000,
+        )
+    else:
+        notify("Memproses transkrip...", f"Durasi {duration:.1f}s", enabled=notify_on, timeout_ms=10000)
+
     try:
         result = transcribe_audio(
             audio_path,
@@ -157,14 +205,17 @@ def cmd_toggle(
             config_dir=config_dir,
             context_hint=context_hint,
             corrections=corrections,
+            image_path=vision_cap.image_path,
         )
     except TranscriptionError as exc:
         play_cue("error", enabled=sound_on)
         notify("Transkripsi gagal", "Audio disimpan. Jalankan: voice-dictate retry", enabled=notify_on, timeout_ms=4000)
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    finally:
+        vision_cap.cleanup()
 
-    _deliver_result(result, cfg, duration, state_dir)
+    _deliver_result(result, cfg, duration, state_dir, vision_used=vision_active)
     print(result.text)
     return 0
 
@@ -174,18 +225,21 @@ def cmd_retry(
     config_dir: Path = DEFAULT_CONFIG_DIR,
     state_dir: Path = DEFAULT_STATE_DIR,
     provider_override: str | None = None,
+    vision: bool = False,
     last_audio_path: Path = DEFAULT_LAST_AUDIO_PATH,
 ) -> int:
     if not last_audio_path.is_file():
         print(f"Tidak ada file audio terakhir di {last_audio_path}", file=sys.stderr)
         return 1
     cfg = load_config(config_dir=config_dir)
-    merged_glossary, context_hint, corrections, _ctx = _prepare_vocabulary(
+    merged_glossary, context_hint, corrections, ctx = _prepare_vocabulary(
         cfg,
         config_dir=config_dir,
         state_dir=state_dir,
         include_window=True,
     )
+    vision_cap = _capture_vision_if_requested(cfg, ctx, enabled=vision)
+    vision_active = vision_cap.image_path is not None
     try:
         result = transcribe_audio(
             last_audio_path,
@@ -195,11 +249,14 @@ def cmd_retry(
             config_dir=config_dir,
             context_hint=context_hint,
             corrections=corrections,
+            image_path=vision_cap.image_path,
         )
     except TranscriptionError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
-    _deliver_result(result, cfg, None, state_dir)
+    finally:
+        vision_cap.cleanup()
+    _deliver_result(result, cfg, None, state_dir, vision_used=vision_active)
     print(result.text)
     return 0
 
@@ -211,6 +268,7 @@ def cmd_test_file(
     model: str | None = None,
     raw: bool = False,
     with_context: bool = False,
+    vision: bool = False,
     config_dir: Path = DEFAULT_CONFIG_DIR,
     state_dir: Path = DEFAULT_STATE_DIR,
 ) -> int:
@@ -218,24 +276,30 @@ def cmd_test_file(
         print(f"File tidak ditemukan: {audio_path}", file=sys.stderr)
         return 1
     cfg = load_config(config_dir=config_dir)
-    merged_glossary, context_hint, corrections, _ctx = _prepare_vocabulary(
+    merged_glossary, context_hint, corrections, ctx = _prepare_vocabulary(
         cfg,
         config_dir=config_dir,
         state_dir=state_dir,
-        include_window=with_context,
+        include_window=(with_context or vision),
     )
-    result = transcribe_audio(
-        audio_path,
-        merged_glossary,
-        cfg,
-        provider_override=provider,
-        model_override=model,
-        config_dir=config_dir,
-        context_hint=context_hint,
-        corrections=corrections,
-    )
+    vision_cap = _capture_vision_if_requested(cfg, ctx, enabled=vision)
+    try:
+        result = transcribe_audio(
+            audio_path,
+            merged_glossary,
+            cfg,
+            provider_override=provider,
+            model_override=model,
+            config_dir=config_dir,
+            context_hint=context_hint,
+            corrections=corrections,
+            image_path=vision_cap.image_path,
+        )
+    finally:
+        vision_cap.cleanup()
     if not raw:
-        print(f"[{result.provider} / {result.model}] {result.elapsed_sec:.2f}s")
+        vtag = f" +vision({vision_cap.size_bytes // 1024}KB)" if vision_cap.image_path else ""
+        print(f"[{result.provider} / {result.model}{vtag}] {result.elapsed_sec:.2f}s")
     print(result.text)
     return 0
 
@@ -362,6 +426,9 @@ def cmd_doctor(
     print(f"Glossary terms : {len(glossary)} static + {len(ctx.dynamic_terms)} dynamic ({ctx.elapsed_ms:.1f} ms)")
     print(f"Corrections    : {len(corrections)} rules")
     print(f"Context aware  : {'ON' if cfg.get('context', {}).get('enabled', True) else 'OFF'}")
+    vcfg = cfg.get("vision", {})
+    vstatus = f"READY ({vcfg.get('model', 'gemini-3.5-flash-lite')}, privacy guard ON)" if vcfg.get("enabled", True) else "OFF"
+    print(f"Vision mode    : {vstatus}")
     print("\n-- System binaries --")
     for binary in ("ffmpeg", "pw-record", "arecord", "xclip", "xsel", "xdotool", "xprop", "notify-send", "paplay"):
         path = shutil.which(binary)
@@ -383,9 +450,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_toggle = sub.add_parser("toggle", help="Start or stop recording and auto-paste transcript")
     p_toggle.add_argument("--provider", default=None, help="Force a specific provider")
+    p_toggle.add_argument("--vision", action="store_true", help="Attach active-window screenshot to disambiguate names")
 
     p_retry = sub.add_parser("retry", help="Retry transcription on last captured audio")
     p_retry.add_argument("--provider", default=None, help="Force a specific provider")
+    p_retry.add_argument("--vision", action="store_true", help="Attach active-window screenshot to disambiguate names")
 
     p_test = sub.add_parser("test-file", help="Transcribe a WAV/OGG/MP3 file and print output")
     p_test.add_argument("audio_file", type=Path)
@@ -393,6 +462,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_test.add_argument("--model", default=None)
     p_test.add_argument("--raw", action="store_true", help="Print only the transcript text (for Hermes/scripts)")
     p_test.add_argument("--with-context", action="store_true", help="Also include active X11 window context")
+    p_test.add_argument("--vision", action="store_true", help="Also capture active X11 window screenshot for Gemini Vision")
 
     p_bench = sub.add_parser("benchmark", help="Benchmark all configured providers on one audio file")
     p_bench.add_argument("audio_file", type=Path)
@@ -415,9 +485,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "toggle":
-        return cmd_toggle(provider_override=args.provider)
+        return cmd_toggle(provider_override=args.provider, vision=args.vision)
     if args.command == "retry":
-        return cmd_retry(provider_override=args.provider)
+        return cmd_retry(provider_override=args.provider, vision=args.vision)
     if args.command == "test-file":
         return cmd_test_file(
             args.audio_file,
@@ -425,6 +495,7 @@ def main(argv: list[str] | None = None) -> int:
             model=args.model,
             raw=args.raw,
             with_context=args.with_context,
+            vision=args.vision,
         )
     if args.command == "benchmark":
         return cmd_benchmark(args.audio_file)

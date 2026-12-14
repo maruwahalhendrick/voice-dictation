@@ -33,6 +33,7 @@ class RecordingState:
     pid: int
     audio_path: str
     started_at: float
+    vision: bool = False
 
 
 @contextlib.contextmanager
@@ -134,6 +135,7 @@ def read_state(state_path: Path = DEFAULT_STATE_PATH) -> RecordingState | None:
             pid=int(raw["pid"]),
             audio_path=str(raw["audio_path"]),
             started_at=float(raw["started_at"]),
+            vision=bool(raw.get("vision", False)),
         )
     except Exception:
         state_path.unlink(missing_ok=True)
@@ -155,6 +157,7 @@ def start_recording(
     sample_rate: int = 16000,
     channels: int = 1,
     max_duration_sec: int = 300,
+    vision: bool = False,
     state_path: Path = DEFAULT_STATE_PATH,
     audio_dir: Path = DEFAULT_AUDIO_DIR,
 ) -> RecordingState:
@@ -178,7 +181,12 @@ def start_recording(
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
-    state = RecordingState(pid=proc.pid, audio_path=str(audio_path), started_at=time.time())
+    state = RecordingState(
+        pid=proc.pid,
+        audio_path=str(audio_path),
+        started_at=time.time(),
+        vision=bool(vision),
+    )
     state_path.write_text(json.dumps(dataclasses.asdict(state)), encoding="utf-8")
     return state
 

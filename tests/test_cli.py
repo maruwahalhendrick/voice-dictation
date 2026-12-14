@@ -87,6 +87,39 @@ class TestCLI(unittest.TestCase):
             ):
                 self.assertEqual(cmd_context(refresh=True, config_dir=cfg_dir, state_dir=state_dir), 0)
 
+    def test_toggle_vision_mode_passes_image_and_cleans_up_temp_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp) / "cfg"
+            state_dir = Path(tmp) / "state"
+            fake_wav = Path(tmp) / "last.wav"
+            fake_wav.write_bytes(b"RIFF" + b"\x00" * 200)
+            fake_jpg = Path(tmp) / "vd-vision-test.jpg"
+            fake_jpg.write_bytes(b"\xff\xd8\xff\xd9")
+            fake_res = TranscriptResult(
+                text="Cek Katsyaa di tab ini.",
+                provider="gemini",
+                model="gemini-3.5-flash-lite",
+                elapsed_sec=2.1,
+            )
+            from voice_dictation.recorder import RecordingState
+            from voice_dictation.vision import VisionCaptureResult
+
+            fake_cap = VisionCaptureResult(image_path=fake_jpg, size_bytes=4, elapsed_ms=42.0)
+            with patch("voice_dictation.cli.toggle_lock"), \
+                 patch("voice_dictation.cli.is_recording", return_value=True), \
+                 patch("voice_dictation.cli.read_state", return_value=RecordingState(123, str(fake_wav), 1.0, vision=True)), \
+                 patch("voice_dictation.cli.stop_recording", return_value=(fake_wav, 3.0)), \
+                 patch("voice_dictation.cli._capture_vision_if_requested", return_value=fake_cap), \
+                 patch("voice_dictation.cli.transcribe_audio", return_value=fake_res) as mock_tr, \
+                 patch("voice_dictation.cli.inject_text", return_value=True), \
+                 patch("voice_dictation.cli.notify"), \
+                 patch("voice_dictation.cli.play_cue"):
+                # Even if user stops with normal Super+V (vision=False), started vision=True is honored!
+                rc = cmd_toggle(config_dir=cfg_dir, state_dir=state_dir, vision=False)
+                self.assertEqual(rc, 0)
+                self.assertEqual(mock_tr.call_args.kwargs["image_path"], fake_jpg)
+                self.assertFalse(fake_jpg.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
