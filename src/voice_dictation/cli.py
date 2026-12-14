@@ -123,7 +123,7 @@ def cmd_toggle(
                 start_recording(
                     sample_rate=int(rcfg.get("sample_rate", 16000)),
                     channels=int(rcfg.get("channels", 1)),
-                    max_duration_sec=int(rcfg.get("max_duration_sec", 120)),
+                    max_duration_sec=int(rcfg.get("max_duration_sec", 300)),
                 )
                 play_cue("start", enabled=sound_on)
                 notify("Merekam suara...", "Tekan shortcut lagi untuk selesai.", enabled=notify_on, timeout_ms=4000)

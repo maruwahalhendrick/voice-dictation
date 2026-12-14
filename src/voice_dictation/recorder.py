@@ -66,7 +66,7 @@ def build_record_command(
     output_path: Path,
     sample_rate: int = 16000,
     channels: int = 1,
-    max_duration_sec: int = 120,
+    max_duration_sec: int = 300,
 ) -> list[str]:
     """Build capture command for 16kHz mono PCM WAV using ffmpeg, pw-record, or arecord."""
     ffmpeg = shutil.which("ffmpeg")
@@ -154,7 +154,7 @@ def is_recording(state_path: Path = DEFAULT_STATE_PATH) -> bool:
 def start_recording(
     sample_rate: int = 16000,
     channels: int = 1,
-    max_duration_sec: int = 120,
+    max_duration_sec: int = 300,
     state_path: Path = DEFAULT_STATE_PATH,
     audio_dir: Path = DEFAULT_AUDIO_DIR,
 ) -> RecordingState:

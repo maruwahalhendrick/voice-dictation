@@ -34,7 +34,8 @@ class TestConfig(unittest.TestCase):
             )
             cfg2 = load_config(config_dir=cfg_dir)
             self.assertEqual(cfg2["gemini"]["model"], "gemini-3.5-flash-lite")
-            self.assertEqual(cfg2["gemini"]["timeout_sec"], 20)
+            self.assertEqual(cfg2["gemini"]["timeout_sec"], 45)
+            self.assertEqual(cfg2["recorder"]["max_duration_sec"], 300)
             self.assertEqual(cfg2["nvidia"]["enable_thinking"], False)
 
     def test_load_glossary_bootstraps_and_filters_comments(self):

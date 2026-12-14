@@ -20,13 +20,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "model": "gemini-3.5-transcribe",
         "transcribe_model": "gemini-3.5-flash-lite",
         "mode": "natural_clean",
-        "timeout_sec": 20,
+        "timeout_sec": 45,
     },
     "nvidia_whisper": {
         "grpc_target": "grpc.nvcf.nvidia.com:443",
         "function_id": "b702f636-f60c-4a3d-a6f4-f3568c13bd7d",
         "language": "id",
-        "timeout_sec": 30,
+        "timeout_sec": 60,
     },
     "nvidia": {
         "base_url": "https://integrate.api.nvidia.com/v1",
@@ -50,7 +50,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "recorder": {
         "sample_rate": 16000,
         "channels": 1,
-        "max_duration_sec": 120,
+        "max_duration_sec": 300,
         "min_duration_sec": 0.4,
     },
     "injector": {
