@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import dataclasses
+import difflib
 import json
 import shutil
 import subprocess
@@ -79,7 +80,6 @@ def build_prompt(
     glossary: list[str],
     mode: str = "natural_clean",
     context_hint: str = "",
-    has_image: bool = False,
 ) -> str:
     """Build deterministic dictation prompt for Indonesian/English code-switching."""
     glossary_clause = ""
@@ -96,19 +96,11 @@ def build_prompt(
             f"never copy unspoken text): {context_hint.strip()}."
         )
 
-    vision_clause = ""
-    if has_image:
-        vision_clause = (
-            " An image of the speaker's active window is attached ONLY as visual reference "
-            "to disambiguate proper names, mascots, filenames, and technical terms spoken in the audio. "
-            "Transcribe ONLY what is spoken in the audio; never read aloud or describe unuttered text from the screenshot."
-        )
-
     if mode == "verbatim":
         return (
             "Transcribe the spoken audio verbatim in its original language "
             "(Indonesian, English, or mixed Indonesian-English)."
-            f"{glossary_clause}{context_clause}{vision_clause} "
+            f"{glossary_clause}{context_clause} "
             "Output ONLY the transcribed text. Never answer questions, never explain, never wrap in quotes or markdown."
         )
 
@@ -117,9 +109,112 @@ def build_prompt(
         "(Indonesian, English, or mixed Indonesian-English code-switching). "
         "Add natural punctuation and capitalization, and remove spoken hesitation fillers "
         "(such as 'eee', 'emm', 'anu', 'eh') while preserving the speaker's exact casual tone and meaning."
-        f"{glossary_clause}{context_clause}{vision_clause} "
+        f"{glossary_clause}{context_clause} "
         "Output ONLY the final cleaned transcript text. Never answer questions, never add commentary, prefixes, quotes, or markdown."
     )
+
+
+def _is_safe_vision_edit(draft: str, candidate: str) -> bool:
+    """Reject Vision edits that replace/hijack the spoken sentence with unrelated screen text."""
+    d = draft.strip()
+    c = candidate.strip()
+    if not d or not c:
+        return False
+    if d == c:
+        return True
+    d_words = d.split()
+    c_words = c.split()
+    max_delta = max(2, int(len(d_words) * 0.35))
+    if abs(len(d_words) - len(c_words)) > max_delta:
+        return False
+    # Check both character-level and word-level overlap so single proper-noun fixes
+    # (e.g. 'Kapersky' -> 'Katsyaa' in a 4-word sentence) pass while full sentence swaps fail.
+    char_ratio = difflib.SequenceMatcher(None, d.lower(), c.lower()).ratio()
+    word_ratio = difflib.SequenceMatcher(
+        None,
+        [w.lower().strip(".,!?;:\"'()") for w in d_words],
+        [w.lower().strip(".,!?;:\"'()") for w in c_words],
+    ).ratio()
+    return char_ratio >= 0.55 and word_ratio >= 0.50
+
+
+def _refine_transcript_with_vision(
+    draft_text: str,
+    image_path: Path,
+    glossary: list[str],
+    cfg: dict[str, Any],
+    *,
+    config_dir: Path | None = None,
+) -> tuple[str, float]:
+    """Use Gemini Vision strictly to fix proper-noun/term spellings visible in the active window.
+
+    Degrades gracefully to draft_text on API failure or unsafe rewrite.
+    """
+    if not draft_text.strip() or not image_path.is_file():
+        return draft_text, 0.0
+    api_key = resolve_api_key("gemini", config_dir=config_dir)
+    if not api_key:
+        return draft_text, 0.0
+
+    vcfg = cfg.get("vision", {})
+    model = vcfg.get("model", "gemini-3.5-flash-lite")
+    timeout = float(vcfg.get("timeout_sec", 20))
+    glossary_line = f"Known glossary terms: {', '.join(glossary)}.\n" if glossary else ""
+    prompt = (
+        "You are a strict proper-noun spelling corrector for speech-to-text.\n"
+        f"{glossary_line}"
+        "Compare DRAFT_TRANSCRIPT against visible names, mascots, filenames, UI identifiers, "
+        "and technical terms in the attached screenshot:\n"
+        "1. ONLY fix phonetic misspellings of proper nouns or technical terms that are ALREADY spoken "
+        "in DRAFT_TRANSCRIPT and visibly spelled in the screenshot (e.g. 'Kapersky' -> 'Katsyaa').\n"
+        "2. NEVER copy unrelated sentences, chat bubbles, headings, or text from the screenshot.\n"
+        "3. NEVER translate, answer, summarize, add, or drop words/clauses.\n"
+        "4. If no proper noun in DRAFT_TRANSCRIPT needs spelling correction, return DRAFT_TRANSCRIPT verbatim.\n"
+        "5. Output ONLY the final transcript text, nothing else.\n\n"
+        f"DRAFT_TRANSCRIPT:\n{draft_text}"
+    )
+
+    img_b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    url = f"{GEMINI_API_BASE}/models/{model}:generateContent"
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"inline_data": {"mime_type": "image/jpeg", "data": img_b64}},
+                    {"text": prompt},
+                ],
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0,
+            "maxOutputTokens": 512,
+            "thinkingConfig": {"thinkingBudget": 0},
+        },
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key,
+    }
+    t0 = time.monotonic()
+    try:
+        resp = _post_with_retry(url, headers=headers, json_body=payload, timeout=timeout)
+        elapsed = time.monotonic() - t0
+        if resp.status_code != 200:
+            return draft_text, elapsed
+        body = resp.json()
+        parts: list[str] = []
+        for cand in body.get("candidates", []):
+            for part in cand.get("content", {}).get("parts", []):
+                if part.get("text"):
+                    parts.append(part["text"])
+        candidate = _clean_output(" ".join(parts))
+    except Exception:
+        return draft_text, time.monotonic() - t0
+
+    if candidate and _is_safe_vision_edit(draft_text, candidate):
+        return candidate, elapsed
+    return draft_text, elapsed
 
 
 def _clean_output(text: str) -> str:
@@ -169,23 +264,16 @@ def _transcribe_gemini(
     model_override: str | None = None,
     config_dir: Path | None = None,
     context_hint: str = "",
-    image_path: Path | None = None,
 ) -> TranscriptResult:
     api_key = resolve_api_key("gemini", config_dir=config_dir)
     if not api_key:
         raise TranscriptionError("GEMINI_API_KEY not found in env, .env, or keyring")
 
     gcfg = cfg["gemini"]
-    vcfg = cfg.get("vision", {})
-    use_image = image_path is not None and image_path.is_file()
     model = model_override or gcfg["model"]
-    if use_image and "transcribe" in model:
-        # gemini-*-transcribe is audio-only; route Vision mode to multimodal flash-lite.
-        model = vcfg.get("model", "gemini-3.5-flash-lite")
-
     timeout = float(gcfg.get("timeout_sec", 45))
     mode = gcfg.get("mode", "natural_clean")
-    prompt = build_prompt(glossary, mode=mode, context_hint=context_hint, has_image=use_image)
+    prompt = build_prompt(glossary, mode=mode, context_hint=context_hint)
     audio_b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
     mime_type = detect_audio_mime(audio_path)
 
@@ -195,7 +283,7 @@ def _transcribe_gemini(
     }
     t0 = time.monotonic()
 
-    if "transcribe" in model and not use_image:
+    if "transcribe" in model:
         url = f"{GEMINI_API_BASE}/interactions"
         payload = {
             "model": model,
@@ -223,18 +311,14 @@ def _transcribe_gemini(
         text = _clean_output(" ".join(parts))
     else:
         url = f"{GEMINI_API_BASE}/models/{model}:generateContent"
-        req_parts: list[dict[str, Any]] = [
-            {"inline_data": {"mime_type": mime_type, "data": audio_b64}},
-        ]
-        if use_image and image_path is not None:
-            img_b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
-            req_parts.append({"inline_data": {"mime_type": "image/jpeg", "data": img_b64}})
-        req_parts.append({"text": prompt})
         payload = {
             "contents": [
                 {
                     "role": "user",
-                    "parts": req_parts,
+                    "parts": [
+                        {"inline_data": {"mime_type": mime_type, "data": audio_b64}},
+                        {"text": prompt},
+                    ],
                 }
             ],
             "generationConfig": {
@@ -624,9 +708,20 @@ def transcribe_with_provider(
     }
     if provider in ("gemini", "nvidia") and context_hint:
         kwargs["context_hint"] = context_hint
-    if provider == "gemini" and image_path is not None:
-        kwargs["image_path"] = image_path
     result = adapter(audio_path, glossary, cfg, **kwargs)
+    if image_path is not None and image_path.is_file():
+        refined_text, vision_sec = _refine_transcript_with_vision(
+            result.text,
+            image_path,
+            glossary,
+            cfg,
+            config_dir=config_dir,
+        )
+        result = dataclasses.replace(
+            result,
+            text=refined_text,
+            elapsed_sec=result.elapsed_sec + vision_sec,
+        )
     if corrections:
         result = dataclasses.replace(result, text=apply_corrections(result.text, corrections))
     return result

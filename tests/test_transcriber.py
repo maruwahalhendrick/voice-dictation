@@ -191,15 +191,19 @@ class TestTranscriber(unittest.TestCase):
             )
             self.assertEqual(res.text, "Buka maskot Katsyaa di proyek ini.")
 
-    def test_gemini_vision_routes_transcribe_model_to_flash_lite_with_image_part(self):
-        captured = {}
+    def test_gemini_vision_two_step_refines_proper_noun_and_blocks_hijack(self):
+        calls = []
 
         def fake_post(url, *, headers=None, json=None, **kw):
-            captured["url"] = url
-            captured["json"] = json
+            calls.append((url, json))
+            if "interactions" in url:
+                return _mock_response(
+                    200,
+                    {"outputs": [{"type": "text", "text": "Buka maskot Kapersky di browser."}]},
+                )
             return _mock_response(
                 200,
-                {"candidates": [{"content": {"parts": [{"text": "Buka Katsyaa di browser."}]}}]},
+                {"candidates": [{"content": {"parts": [{"text": "Buka maskot Katsyaa di browser."}]}}]},
             )
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -215,12 +219,37 @@ class TestTranscriber(unittest.TestCase):
                     provider_override="gemini",
                     image_path=jpg,
                 )
-        self.assertIn("gemini-3.5-flash-lite:generateContent", captured["url"])
-        parts = captured["json"]["contents"][0]["parts"]
-        mimes = [p["inline_data"]["mime_type"] for p in parts if "inline_data" in p]
-        self.assertEqual(mimes, ["audio/wav", "image/jpeg"])
-        self.assertIn("never read aloud or describe unuttered text", parts[-1]["text"])
-        self.assertEqual(res.text, "Buka Katsyaa di browser.")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("/interactions", calls[0][0])
+        self.assertIn("gemini-3.5-flash-lite:generateContent", calls[1][0])
+        self.assertEqual(res.text, "Buka maskot Katsyaa di browser.")
+
+        # Now simulate a hallucinated screenshot hijack -> safety guard must reject it!
+        def fake_hijack(url, *, headers=None, json=None, **kw):
+            if "interactions" in url:
+                return _mock_response(
+                    200,
+                    {"outputs": [{"type": "text", "text": "The green circle is ready."}]},
+                )
+            return _mock_response(
+                200,
+                {"candidates": [{"content": {"parts": [{"text": "Mau donat? Hehe.."}]}}]},
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            jpg = Path(tmp) / "win.jpg"
+            jpg.write_bytes(b"\xff\xd8\xff\xd9")
+            with patch("httpx.post", side_effect=fake_hijack), patch(
+                "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+            ):
+                res2 = transcribe_audio(
+                    self.audio,
+                    self.glossary,
+                    self.cfg,
+                    provider_override="gemini",
+                    image_path=jpg,
+                )
+        self.assertEqual(res2.text, "The green circle is ready.")
 
 
 if __name__ == "__main__":
