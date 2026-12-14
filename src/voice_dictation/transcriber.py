@@ -190,7 +190,6 @@ def _refine_transcript_with_vision(
         "generationConfig": {
             "temperature": 0,
             "maxOutputTokens": 512,
-            "thinkingConfig": {"thinkingBudget": 0},
         },
     }
     headers = {
