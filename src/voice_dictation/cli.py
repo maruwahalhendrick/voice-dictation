@@ -1,4 +1,4 @@
-"""CLI entrypoint for voice-dictate (toggle, retry, test-file, benchmark, add, fix, context, doctor)."""
+"""CLI entrypoint for voice-dictate (toggle, retry, test-file, benchmark, add, fix, context, history, learn, doctor)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,12 @@ from voice_dictation.config import (
 )
 from voice_dictation.context import DictationContext, gather_context
 from voice_dictation.injector import copy_to_clipboard, inject_text, notify, play_cue
+from voice_dictation.learner import (
+    LearnSuggestions,
+    analyze_history,
+    apply_suggestions,
+    read_history,
+)
 from voice_dictation.recorder import (
     DEFAULT_LAST_AUDIO_PATH,
     RecorderError,
@@ -49,10 +55,13 @@ def append_history(
     *,
     duration_sec: float | None = None,
     state_dir: Path = DEFAULT_STATE_DIR,
+    app_class: str = "",
+    window_title: str = "",
+    vision_used: bool = False,
 ) -> None:
     """Append a compact metadata + transcript record to history.jsonl."""
     state_dir.mkdir(parents=True, exist_ok=True)
-    record = {
+    record: dict[str, object] = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "provider": result.provider,
         "model": result.model,
@@ -60,6 +69,12 @@ def append_history(
         "audio_duration_sec": round(duration_sec, 2) if duration_sec is not None else None,
         "text": result.text,
     }
+    if app_class:
+        record["app_class"] = app_class
+    if window_title:
+        record["window_title"] = window_title
+    if vision_used:
+        record["vision_used"] = True
     with open(state_dir / "history.jsonl", "a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -86,9 +101,17 @@ def _deliver_result(
     state_dir: Path,
     *,
     vision_used: bool = False,
+    ctx: DictationContext | None = None,
 ) -> None:
     icfg = cfg["injector"]
-    append_history(result, duration_sec=duration_sec, state_dir=state_dir)
+    append_history(
+        result,
+        duration_sec=duration_sec,
+        state_dir=state_dir,
+        app_class=ctx.app_class if ctx else "",
+        window_title=ctx.window_title if ctx else "",
+        vision_used=vision_used,
+    )
     pasted = inject_text(
         result.text,
         auto_paste=bool(icfg.get("auto_paste", True)),
@@ -215,7 +238,7 @@ def cmd_toggle(
     finally:
         vision_cap.cleanup()
 
-    _deliver_result(result, cfg, duration, state_dir, vision_used=vision_active)
+    _deliver_result(result, cfg, duration, state_dir, vision_used=vision_active, ctx=ctx)
     print(result.text)
     return 0
 
@@ -256,7 +279,7 @@ def cmd_retry(
         return 1
     finally:
         vision_cap.cleanup()
-    _deliver_result(result, cfg, None, state_dir, vision_used=vision_active)
+    _deliver_result(result, cfg, None, state_dir, vision_used=vision_active, ctx=ctx)
     print(result.text)
     return 0
 
@@ -405,6 +428,94 @@ def cmd_context(
     return 0
 
 
+def cmd_history(
+    *,
+    limit: int = 20,
+    state_dir: Path = DEFAULT_STATE_DIR,
+) -> int:
+    records = read_history(state_dir=state_dir, limit=limit)
+    if not records:
+        print("Belum ada histori dikte.")
+        return 0
+    print(f"=== voice-dictate history (last {len(records)}) ===")
+    for idx, rec in enumerate(records, start=1):
+        ts_raw = str(rec.get("timestamp_utc", ""))
+        try:
+            ts_local = datetime.fromisoformat(ts_raw).astimezone().strftime("%m-%d %H:%M")
+        except Exception:
+            ts_local = ts_raw[:16]
+        prov = rec.get("provider", "?")
+        dur = rec.get("audio_duration_sec")
+        dur_s = f"{dur:.0f}s" if isinstance(dur, (int, float)) else "-"
+        el = rec.get("elapsed_sec")
+        el_s = f"{el:.1f}s" if isinstance(el, (int, float)) else "-"
+        vtag = " [V]" if rec.get("vision_used") else ""
+        print(f"{idx:2d}. [{ts_local} | {prov} | {dur_s}->{el_s}{vtag}] {rec.get('text', '')}")
+    return 0
+
+
+def cmd_learn(
+    *,
+    limit: int = 50,
+    dry_run: bool = False,
+    apply_all: bool = False,
+    config_dir: Path = DEFAULT_CONFIG_DIR,
+    state_dir: Path = DEFAULT_STATE_DIR,
+) -> int:
+    cfg = load_config(config_dir=config_dir)
+    records = read_history(state_dir=state_dir, limit=limit)
+    if not records:
+        print("Belum ada histori dikte untuk dipelajari.")
+        return 0
+
+    try:
+        sug = analyze_history(records, cfg, config_dir=config_dir)
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"=== voice-dictate learn ({sug.analyzed_count} records · {sug.elapsed_sec:.2f}s) ===")
+    print(f"Ringkasan: {sug.summary}")
+
+    if not sug.new_terms and not sug.corrections:
+        print("\nTidak ada istilah atau koreksi baru yang perlu ditambahkan — glossary sudah rapi!")
+        return 0
+
+    if sug.new_terms:
+        print(f"\n-- Saran istilah baru untuk glossary.txt ({len(sug.new_terms)}) --")
+        for idx, term in enumerate(sug.new_terms, start=1):
+            print(f"  T{idx}. {term}")
+
+    if sug.corrections:
+        print(f"\n-- Saran koreksi otomatis untuk corrections.json ({len(sug.corrections)}) --")
+        for idx, c in enumerate(sug.corrections, start=1):
+            extra = f" ({c.reason})" if c.reason else ""
+            print(f"  C{idx}. '{c.wrong}' -> '{c.right}'{extra}")
+
+    if dry_run:
+        print("\n[dry-run] Tidak ada file yang diubah. Jalankan `voice-dictate learn --apply` untuk menerapkan.")
+        return 0
+
+    should_apply = apply_all
+    if not should_apply:
+        if not sys.stdin.isatty():
+            print("\n[non-interactive] Jalankan `voice-dictate learn --apply` untuk menerapkan saran di atas.")
+            return 0
+        answer = input("\nTerapkan semua saran di atas? [y/N]: ").strip().lower()
+        should_apply = answer in ("y", "ya", "yes", "a", "all")
+
+    if not should_apply:
+        print("Dibatalkan (tidak ada perubahan).")
+        return 0
+
+    added_terms, added_corrs = apply_suggestions(sug, config_dir=config_dir, state_dir=state_dir)
+    print(
+        f"\nSelesai! Ditambahkan {len(added_terms)} istilah ke glossary.txt "
+        f"dan {len(added_corrs)} aturan ke corrections.json."
+    )
+    return 0
+
+
 def cmd_doctor(
     *,
     config_dir: Path = DEFAULT_CONFIG_DIR,
@@ -413,6 +524,7 @@ def cmd_doctor(
     cfg = load_config(config_dir=config_dir)
     glossary = load_glossary(config_dir=config_dir)
     corrections = load_corrections(config_dir=config_dir)
+    hist_count = len(read_history(state_dir=state_dir, limit=0))
     ctx = gather_context(
         cfg,
         glossary,
@@ -425,6 +537,7 @@ def cmd_doctor(
     print(f"Provider chain : {cfg['provider_chain']}")
     print(f"Glossary terms : {len(glossary)} static + {len(ctx.dynamic_terms)} dynamic ({ctx.elapsed_ms:.1f} ms)")
     print(f"Corrections    : {len(corrections)} rules")
+    print(f"History log    : {hist_count} entries")
     print(f"Context aware  : {'ON' if cfg.get('context', {}).get('enabled', True) else 'OFF'}")
     vcfg = cfg.get("vision", {})
     vstatus = f"READY ({vcfg.get('model', 'gemini-3.5-flash-lite')}, privacy guard ON)" if vcfg.get("enabled", True) else "OFF"
@@ -477,6 +590,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_ctx = sub.add_parser("context", help="Inspect live active-window and harvested workspace/session context")
     p_ctx.add_argument("--refresh", action="store_true", help="Bypass context cache and re-harvest now")
 
+    p_hist = sub.add_parser("history", help="Show recent dictation history from history.jsonl")
+    p_hist.add_argument("-n", "--limit", type=int, default=20, help="Number of recent entries to display")
+
+    p_learn = sub.add_parser("learn", help="Analyze dictation history to learn new glossary terms and safe corrections")
+    p_learn.add_argument("-n", "--limit", type=int, default=50, help="Number of recent history entries to analyze")
+    p_learn.add_argument("--dry-run", action="store_true", help="Preview suggestions without modifying files")
+    p_learn.add_argument("--apply", action="store_true", help="Apply all safe suggestions without prompting")
+
     sub.add_parser("doctor", help="Check audio tools, X11 utilities, context, and provider credentials")
     return parser
 
@@ -505,6 +626,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_fix(args.wrong, args.right)
     if args.command == "context":
         return cmd_context(refresh=args.refresh)
+    if args.command == "history":
+        return cmd_history(limit=args.limit)
+    if args.command == "learn":
+        return cmd_learn(limit=args.limit, dry_run=args.dry_run, apply_all=args.apply)
     if args.command == "doctor":
         return cmd_doctor()
     return 1

@@ -13,6 +13,7 @@ from voice_dictation.transcriber import (
     _encode_riva_recognize_request,
     build_prompt,
     detect_audio_mime,
+    is_whisper_hallucination,
     transcribe_audio,
     transcribe_with_provider,
 )
@@ -250,6 +251,12 @@ class TestTranscriber(unittest.TestCase):
                     image_path=jpg,
                 )
         self.assertEqual(res2.text, "The green circle is ready.")
+
+    def test_whisper_hallucination_filter_rejects_silence_phrases(self):
+        self.assertTrue(is_whisper_hallucination("terima kasih telah menonton"))
+        self.assertTrue(is_whisper_hallucination("Terima kasih telah menonton!"))
+        self.assertTrue(is_whisper_hallucination("Thank you for watching."))
+        self.assertFalse(is_whisper_hallucination("Terima kasih bro, lanjut aja."))
 
 
 if __name__ == "__main__":

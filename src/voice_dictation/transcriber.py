@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import difflib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -215,6 +216,36 @@ def _refine_transcript_with_vision(
     if candidate and _is_safe_vision_edit(draft_text, candidate):
         return candidate, elapsed
     return draft_text, elapsed
+
+
+_WHISPER_HALLUCINATIONS: set[str] = {
+    "terima kasih telah menonton",
+    "terima kasih sudah menonton",
+    "terima kasih telah menyaksikan",
+    "terima kasih sudah menyaksikan",
+    "terima kasih telah menonton video ini",
+    "terima kasih banyak telah menonton",
+    "terima kasih",
+    "sampai jumpa di video selanjutnya",
+    "jangan lupa subscribe",
+    "jangan lupa like dan subscribe",
+    "selamat menikmati",
+    "thank you for watching",
+    "thanks for watching",
+    "thanks for watching!",
+    "thank you for watching this video",
+    "please subscribe",
+    "like and subscribe",
+    "subtitles by the amara org community",
+    "amara org",
+}
+
+
+def is_whisper_hallucination(text: str) -> bool:
+    """Return True if Whisper output is purely a known YouTube-subtitle silence hallucination."""
+    norm = re.sub(r"[^\w\s]", " ", text.lower())
+    norm = re.sub(r"\s+", " ", norm).strip()
+    return norm in _WHISPER_HALLUCINATIONS
 
 
 def _clean_output(text: str) -> str:
@@ -566,6 +597,8 @@ def _transcribe_nvidia_whisper(
     text = _clean_output(_decode_riva_recognize_response(resp_bytes))
     if not text:
         raise TranscriptionError("NVIDIA NIM Whisper returned empty transcript")
+    if is_whisper_hallucination(text):
+        raise TranscriptionError(f"NVIDIA NIM Whisper hallucination filtered: {text!r}")
     return TranscriptResult(
         text=text,
         provider="nvidia-whisper",
@@ -613,6 +646,8 @@ def _transcribe_openai_whisper(
     text = _clean_output(resp.json().get("text", ""))
     if not text:
         raise TranscriptionError(f"OpenAI Whisper ({model}) returned empty transcript")
+    if is_whisper_hallucination(text):
+        raise TranscriptionError(f"OpenAI Whisper hallucination filtered: {text!r}")
     return TranscriptResult(text=text, provider="openai-whisper", model=model, elapsed_sec=elapsed)
 
 
@@ -672,6 +707,8 @@ def _transcribe_local_whisper(
         raise TranscriptionError(f"Local whisper parse error: {exc}") from exc
     if not text:
         raise TranscriptionError("Local whisper returned empty transcript")
+    if is_whisper_hallucination(text):
+        raise TranscriptionError(f"Local whisper hallucination filtered: {text!r}")
     return TranscriptResult(
         text=text,
         provider="local-whisper",

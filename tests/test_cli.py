@@ -9,6 +9,8 @@ from voice_dictation.cli import (
     cmd_add,
     cmd_context,
     cmd_fix,
+    cmd_history,
+    cmd_learn,
     cmd_test_file,
     cmd_toggle,
 )
@@ -119,6 +121,34 @@ class TestCLI(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertEqual(mock_tr.call_args.kwargs["image_path"], fake_jpg)
                 self.assertFalse(fake_jpg.exists())
+
+    def test_cli_history_and_learn_apply(self):
+        from voice_dictation.learner import CorrectionSuggestion, LearnSuggestions
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp) / "cfg"
+            state_dir = Path(tmp) / "state"
+            append_history(
+                TranscriptResult("Cek atling sekarang.", "gemini", "gemini-3.5-transcribe", 1.5),
+                duration_sec=4.0,
+                state_dir=state_dir,
+                app_class="Gnome-terminal",
+            )
+            self.assertEqual(cmd_history(limit=5, state_dir=state_dir), 0)
+
+            fake_sug = LearnSuggestions(
+                new_terms=["Edlink"],
+                corrections=[CorrectionSuggestion("atling", "Edlink", "phonetic")],
+                summary="Ketemu atling -> Edlink.",
+                analyzed_count=1,
+                elapsed_sec=0.8,
+            )
+            with patch("voice_dictation.cli.analyze_history", return_value=fake_sug):
+                self.assertEqual(
+                    cmd_learn(limit=10, apply_all=True, config_dir=cfg_dir, state_dir=state_dir),
+                    0,
+                )
+            self.assertEqual(load_corrections(config_dir=cfg_dir)["atling"], "Edlink")
 
 
 if __name__ == "__main__":
