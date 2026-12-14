@@ -7,9 +7,13 @@ from unittest.mock import patch
 
 from voice_dictation.config import (
     DEFAULT_GLOSSARY,
+    add_glossary_term,
+    apply_corrections,
     load_config,
+    load_corrections,
     load_glossary,
     resolve_api_key,
+    save_correction,
 )
 
 
@@ -82,6 +86,28 @@ class TestConfig(unittest.TestCase):
                     resolve_api_key("gemini", config_dir=cfg_dir),
                     "from-keyring",
                 )
+
+    def test_add_glossary_term_and_corrections_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp)
+            self.assertTrue(add_glossary_term("Katsyaa", config_dir=cfg_dir))
+            self.assertFalse(add_glossary_term("katsyaa", config_dir=cfg_dir))
+            self.assertIn("Katsyaa", load_glossary(config_dir=cfg_dir))
+
+            save_correction("kapersky", "Katsyaa", config_dir=cfg_dir)
+            save_correction("gateway teleran", "Gateway Telegram", config_dir=cfg_dir)
+            corrs = load_corrections(config_dir=cfg_dir)
+            self.assertEqual(corrs["kapersky"], "Katsyaa")
+            self.assertIn("Gateway Telegram", load_glossary(config_dir=cfg_dir))
+
+            fixed = apply_corrections(
+                "Cek Kapersky di gateway teleran sekarang, bukan kaperskynya.",
+                corrs,
+            )
+            self.assertEqual(
+                fixed,
+                "Cek Katsyaa di Gateway Telegram sekarang, bukan kaperskynya.",
+            )
 
 
 if __name__ == "__main__":

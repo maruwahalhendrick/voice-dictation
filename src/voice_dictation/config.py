@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,19 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "paste_delay_ms": 80,
         "notify": True,
         "sound_feedback": True,
+    },
+    "context": {
+        "enabled": True,
+        "use_active_window": True,
+        "harvest_workspaces": True,
+        "harvest_sessions": True,
+        "cache_ttl_sec": 120,
+        "max_dynamic_terms": 30,
+        "workspace_roots": [
+            str(Path.home() / "Projects"),
+            str(Path.home() / "hermes-default-workspace"),
+            str(Path.home() / "Forged Lavente" / "03_WIKI" / "projects"),
+        ],
     },
 }
 
@@ -129,6 +143,79 @@ def load_glossary(config_dir: Path | None = None) -> list[str]:
         if line and not line.startswith("#"):
             terms.append(line)
     return terms
+
+
+def add_glossary_term(term: str, config_dir: Path | None = None) -> bool:
+    """Append a new term to glossary.txt if not already present (case-insensitive)."""
+    cleaned = term.strip()
+    if not cleaned:
+        return False
+    existing = load_glossary(config_dir=config_dir)
+    if any(t.lower() == cleaned.lower() for t in existing):
+        return False
+    target_dir = config_dir or DEFAULT_CONFIG_DIR
+    glossary_path = target_dir / "glossary.txt"
+    current = glossary_path.read_text(encoding="utf-8")
+    prefix = "" if (not current or current.endswith("\n")) else "\n"
+    glossary_path.write_text(current + prefix + cleaned + "\n", encoding="utf-8")
+    return True
+
+
+def load_corrections(config_dir: Path | None = None) -> dict[str, str]:
+    """Load deterministic post-transcription replacement map from corrections.json."""
+    target_dir = config_dir or DEFAULT_CONFIG_DIR
+    corr_path = target_dir / "corrections.json"
+    if not corr_path.is_file():
+        return {}
+    try:
+        raw = json.loads(corr_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    result: dict[str, str] = {}
+    for k, v in raw.items():
+        ks = str(k).strip()
+        vs = str(v).strip()
+        if ks and vs:
+            result[ks] = vs
+    return result
+
+
+def save_correction(wrong: str, right: str, config_dir: Path | None = None) -> dict[str, str]:
+    """Save a wrong -> right correction to corrections.json and add right to glossary.txt."""
+    w = wrong.strip()
+    r = right.strip()
+    if not w or not r:
+        raise ValueError("Both wrong and right terms must be non-empty")
+    target_dir = config_dir or DEFAULT_CONFIG_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
+    corrections = load_corrections(config_dir=target_dir)
+    # Remove any existing key matching case-insensitively to avoid stale duplicates.
+    for existing_key in [k for k in corrections if k.lower() == w.lower()]:
+        del corrections[existing_key]
+    corrections[w] = r
+    corr_path = target_dir / "corrections.json"
+    corr_path.write_text(
+        json.dumps(dict(sorted(corrections.items(), key=lambda kv: kv[0].lower())), indent=2, ensure_ascii=False)
+        + "\n",
+        encoding="utf-8",
+    )
+    add_glossary_term(r, config_dir=target_dir)
+    return corrections
+
+
+def apply_corrections(text: str, corrections: dict[str, str] | None) -> str:
+    """Apply case-insensitive word-boundary corrections, longest phrase first."""
+    if not text or not corrections:
+        return text
+    updated = text
+    for wrong, right in sorted(corrections.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if not wrong:
+            continue
+        pattern = re.compile(rf"(?<!\w){re.escape(wrong)}(?!\w)", flags=re.IGNORECASE)
+        updated = pattern.sub(lambda _m, repl=right: repl, updated)
+    return updated
 
 
 def _parse_dotenv(path: Path) -> dict[str, str]:

@@ -4,7 +4,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from voice_dictation.cli import append_history, cmd_test_file, cmd_toggle
+from voice_dictation.cli import (
+    append_history,
+    cmd_add,
+    cmd_context,
+    cmd_fix,
+    cmd_test_file,
+    cmd_toggle,
+)
+from voice_dictation.config import load_corrections, load_glossary
 from voice_dictation.transcriber import TranscriptResult
 
 
@@ -62,6 +70,22 @@ class TestCLI(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 mock_inject.assert_called_once()
                 self.assertTrue((state_dir / "history.jsonl").exists())
+
+    def test_cli_add_fix_and_context_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp) / "cfg"
+            state_dir = Path(tmp) / "state"
+            self.assertEqual(cmd_add(["Katsyaa", "Cinnamon"], config_dir=cfg_dir), 0)
+            self.assertIn("Katsyaa", load_glossary(config_dir=cfg_dir))
+
+            self.assertEqual(cmd_fix("kapersky", "Katsyaa", config_dir=cfg_dir), 0)
+            self.assertEqual(load_corrections(config_dir=cfg_dir)["kapersky"], "Katsyaa")
+
+            with patch(
+                "voice_dictation.context.capture_active_window_context",
+                return_value=("Gnome-terminal", "agy", "katsyaa-desktop", ["Katsyaa"]),
+            ):
+                self.assertEqual(cmd_context(refresh=True, config_dir=cfg_dir, state_dir=state_dir), 0)
 
 
 if __name__ == "__main__":

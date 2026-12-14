@@ -1,4 +1,4 @@
-"""CLI entrypoint for voice-dictate (toggle, retry, test-file, benchmark, doctor)."""
+"""CLI entrypoint for voice-dictate (toggle, retry, test-file, benchmark, add, fix, context, doctor)."""
 
 from __future__ import annotations
 
@@ -12,10 +12,14 @@ from pathlib import Path
 from voice_dictation.config import (
     DEFAULT_CONFIG_DIR,
     DEFAULT_STATE_DIR,
+    add_glossary_term,
     load_config,
+    load_corrections,
     load_glossary,
     resolve_api_key,
+    save_correction,
 )
+from voice_dictation.context import DictationContext, gather_context
 from voice_dictation.injector import copy_to_clipboard, inject_text, notify, play_cue
 from voice_dictation.recorder import (
     DEFAULT_LAST_AUDIO_PATH,
@@ -81,6 +85,26 @@ def _deliver_result(result: TranscriptResult, cfg: dict, duration_sec: float | N
         )
 
 
+def _prepare_vocabulary(
+    cfg: dict,
+    *,
+    config_dir: Path,
+    state_dir: Path,
+    include_window: bool,
+) -> tuple[list[str], str, dict[str, str], DictationContext]:
+    glossary = load_glossary(config_dir=config_dir)
+    corrections = load_corrections(config_dir=config_dir)
+    ctx = gather_context(
+        cfg,
+        glossary,
+        exclude_terms=corrections.keys(),
+        include_window=include_window,
+        state_dir=state_dir,
+    )
+    merged_glossary = [*glossary, *ctx.dynamic_terms]
+    return merged_glossary, ctx.prompt_hint(), corrections, ctx
+
+
 def cmd_toggle(
     *,
     config_dir: Path = DEFAULT_CONFIG_DIR,
@@ -88,7 +112,6 @@ def cmd_toggle(
     provider_override: str | None = None,
 ) -> int:
     cfg = load_config(config_dir=config_dir)
-    glossary = load_glossary(config_dir=config_dir)
     icfg = cfg["injector"]
     rcfg = cfg["recorder"]
     notify_on = bool(icfg.get("notify", True))
@@ -119,13 +142,21 @@ def cmd_toggle(
         return 1
 
     notify("Memproses transkrip...", f"Durasi {duration:.1f}s", enabled=notify_on, timeout_ms=10000)
+    merged_glossary, context_hint, corrections, _ctx = _prepare_vocabulary(
+        cfg,
+        config_dir=config_dir,
+        state_dir=state_dir,
+        include_window=True,
+    )
     try:
         result = transcribe_audio(
             audio_path,
-            glossary,
+            merged_glossary,
             cfg,
             provider_override=provider_override,
             config_dir=config_dir,
+            context_hint=context_hint,
+            corrections=corrections,
         )
     except TranscriptionError as exc:
         play_cue("error", enabled=sound_on)
@@ -149,14 +180,21 @@ def cmd_retry(
         print(f"Tidak ada file audio terakhir di {last_audio_path}", file=sys.stderr)
         return 1
     cfg = load_config(config_dir=config_dir)
-    glossary = load_glossary(config_dir=config_dir)
+    merged_glossary, context_hint, corrections, _ctx = _prepare_vocabulary(
+        cfg,
+        config_dir=config_dir,
+        state_dir=state_dir,
+        include_window=True,
+    )
     try:
         result = transcribe_audio(
             last_audio_path,
-            glossary,
+            merged_glossary,
             cfg,
             provider_override=provider_override,
             config_dir=config_dir,
+            context_hint=context_hint,
+            corrections=corrections,
         )
     except TranscriptionError as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -172,20 +210,29 @@ def cmd_test_file(
     provider: str | None = None,
     model: str | None = None,
     raw: bool = False,
+    with_context: bool = False,
     config_dir: Path = DEFAULT_CONFIG_DIR,
+    state_dir: Path = DEFAULT_STATE_DIR,
 ) -> int:
     if not audio_path.is_file():
         print(f"File tidak ditemukan: {audio_path}", file=sys.stderr)
         return 1
     cfg = load_config(config_dir=config_dir)
-    glossary = load_glossary(config_dir=config_dir)
+    merged_glossary, context_hint, corrections, _ctx = _prepare_vocabulary(
+        cfg,
+        config_dir=config_dir,
+        state_dir=state_dir,
+        include_window=with_context,
+    )
     result = transcribe_audio(
         audio_path,
-        glossary,
+        merged_glossary,
         cfg,
         provider_override=provider,
         model_override=model,
         config_dir=config_dir,
+        context_hint=context_hint,
+        corrections=corrections,
     )
     if not raw:
         print(f"[{result.provider} / {result.model}] {result.elapsed_sec:.2f}s")
@@ -193,12 +240,22 @@ def cmd_test_file(
     return 0
 
 
-def cmd_benchmark(audio_path: Path, *, config_dir: Path = DEFAULT_CONFIG_DIR) -> int:
+def cmd_benchmark(
+    audio_path: Path,
+    *,
+    config_dir: Path = DEFAULT_CONFIG_DIR,
+    state_dir: Path = DEFAULT_STATE_DIR,
+) -> int:
     if not audio_path.is_file():
         print(f"File tidak ditemukan: {audio_path}", file=sys.stderr)
         return 1
     cfg = load_config(config_dir=config_dir)
-    glossary = load_glossary(config_dir=config_dir)
+    merged_glossary, context_hint, corrections, _ctx = _prepare_vocabulary(
+        cfg,
+        config_dir=config_dir,
+        state_dir=state_dir,
+        include_window=False,
+    )
     targets = [
         ("gemini", cfg["gemini"].get("model", "gemini-3.5-transcribe")),
         ("gemini", cfg["gemini"].get("transcribe_model", "gemini-3.5-flash-lite")),
@@ -214,10 +271,12 @@ def cmd_benchmark(audio_path: Path, *, config_dir: Path = DEFAULT_CONFIG_DIR) ->
             res = transcribe_with_provider(
                 provider,
                 audio_path,
-                glossary,
+                merged_glossary,
                 cfg,
                 model_override=model,
                 config_dir=config_dir,
+                context_hint=context_hint,
+                corrections=corrections,
             )
             print(f"[PASS] {res.elapsed_sec:5.2f}s | {label}")
             print(f"       -> {res.text}")
@@ -226,13 +285,83 @@ def cmd_benchmark(audio_path: Path, *, config_dir: Path = DEFAULT_CONFIG_DIR) ->
     return 0
 
 
-def cmd_doctor(*, config_dir: Path = DEFAULT_CONFIG_DIR) -> int:
+def cmd_add(terms: list[str], *, config_dir: Path = DEFAULT_CONFIG_DIR) -> int:
+    added: list[str] = []
+    skipped: list[str] = []
+    for term in terms:
+        if add_glossary_term(term, config_dir=config_dir):
+            added.append(term.strip())
+        else:
+            skipped.append(term.strip())
+    if added:
+        print("Added to glossary:", ", ".join(added))
+    if skipped:
+        print("Already in glossary (skipped):", ", ".join(skipped))
+    return 0
+
+
+def cmd_fix(wrong: str, right: str, *, config_dir: Path = DEFAULT_CONFIG_DIR) -> int:
+    try:
+        save_correction(wrong, right, config_dir=config_dir)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Saved correction: '{wrong.strip()}' -> '{right.strip()}' (+ added '{right.strip()}' to glossary)")
+    return 0
+
+
+def cmd_context(
+    *,
+    refresh: bool = False,
+    config_dir: Path = DEFAULT_CONFIG_DIR,
+    state_dir: Path = DEFAULT_STATE_DIR,
+) -> int:
     cfg = load_config(config_dir=config_dir)
     glossary = load_glossary(config_dir=config_dir)
+    corrections = load_corrections(config_dir=config_dir)
+    ctx = gather_context(
+        cfg,
+        glossary,
+        exclude_terms=corrections.keys(),
+        include_window=True,
+        state_dir=state_dir,
+        force_refresh=refresh,
+    )
+    print("=== voice-dictate context ===")
+    print(f"Capture time   : {ctx.elapsed_ms:.1f} ms")
+    print(f"Active app     : {ctx.app_class or '(none)'}")
+    print(f"Window title   : {ctx.window_title or '(none)'}")
+    print(f"Workspace CWD  : {ctx.cwd_name or '(none)'}")
+    print(f"Prompt hint    : {ctx.prompt_hint() or '(none)'}")
+    print(f"Static glossary: {len(glossary)} terms")
+    print(f"Dynamic terms  : {len(ctx.dynamic_terms)} terms -> {', '.join(ctx.dynamic_terms) if ctx.dynamic_terms else '(none)'}")
+    print(f"Corrections    : {len(corrections)} rules")
+    for w, r in corrections.items():
+        print(f"  {w} -> {r}")
+    return 0
+
+
+def cmd_doctor(
+    *,
+    config_dir: Path = DEFAULT_CONFIG_DIR,
+    state_dir: Path = DEFAULT_STATE_DIR,
+) -> int:
+    cfg = load_config(config_dir=config_dir)
+    glossary = load_glossary(config_dir=config_dir)
+    corrections = load_corrections(config_dir=config_dir)
+    ctx = gather_context(
+        cfg,
+        glossary,
+        exclude_terms=corrections.keys(),
+        include_window=True,
+        state_dir=state_dir,
+    )
     print("=== voice-dictate doctor ===")
     print(f"Config dir     : {config_dir}")
     print(f"Provider chain : {cfg['provider_chain']}")
-    print(f"Glossary terms : {len(glossary)} terms")
+    print(f"Glossary terms : {len(glossary)} static + {len(ctx.dynamic_terms)} dynamic ({ctx.elapsed_ms:.1f} ms)")
+    print(f"Corrections    : {len(corrections)} rules")
+    print(f"Context aware  : {'ON' if cfg.get('context', {}).get('enabled', True) else 'OFF'}")
     print("\n-- System binaries --")
     for binary in ("ffmpeg", "pw-record", "arecord", "xclip", "xsel", "xdotool", "xprop", "notify-send", "paplay"):
         path = shutil.which(binary)
@@ -263,11 +392,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_test.add_argument("--provider", default=None)
     p_test.add_argument("--model", default=None)
     p_test.add_argument("--raw", action="store_true", help="Print only the transcript text (for Hermes/scripts)")
+    p_test.add_argument("--with-context", action="store_true", help="Also include active X11 window context")
 
     p_bench = sub.add_parser("benchmark", help="Benchmark all configured providers on one audio file")
     p_bench.add_argument("audio_file", type=Path)
 
-    sub.add_parser("doctor", help="Check audio tools, X11 utilities, and provider credentials")
+    p_add = sub.add_parser("add", help="Add one or more terms to personal glossary.txt")
+    p_add.add_argument("terms", nargs="+", help="Term(s) to add (e.g. Katsyaa)")
+
+    p_fix = sub.add_parser("fix", help="Save deterministic wrong -> right replacement and add right to glossary")
+    p_fix.add_argument("wrong", help="Misheard word/phrase (e.g. kapersky)")
+    p_fix.add_argument("right", help="Correct spelling (e.g. Katsyaa)")
+
+    p_ctx = sub.add_parser("context", help="Inspect live active-window and harvested workspace/session context")
+    p_ctx.add_argument("--refresh", action="store_true", help="Bypass context cache and re-harvest now")
+
+    sub.add_parser("doctor", help="Check audio tools, X11 utilities, context, and provider credentials")
     return parser
 
 
@@ -279,9 +419,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "retry":
         return cmd_retry(provider_override=args.provider)
     if args.command == "test-file":
-        return cmd_test_file(args.audio_file, provider=args.provider, model=args.model, raw=args.raw)
+        return cmd_test_file(
+            args.audio_file,
+            provider=args.provider,
+            model=args.model,
+            raw=args.raw,
+            with_context=args.with_context,
+        )
     if args.command == "benchmark":
         return cmd_benchmark(args.audio_file)
+    if args.command == "add":
+        return cmd_add(args.terms)
+    if args.command == "fix":
+        return cmd_fix(args.wrong, args.right)
+    if args.command == "context":
+        return cmd_context(refresh=args.refresh)
     if args.command == "doctor":
         return cmd_doctor()
     return 1

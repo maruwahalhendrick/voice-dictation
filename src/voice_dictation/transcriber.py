@@ -16,7 +16,7 @@ from typing import Any, Iterator
 
 import httpx
 
-from voice_dictation.config import resolve_api_key
+from voice_dictation.config import apply_corrections, resolve_api_key
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -75,7 +75,11 @@ class TranscriptResult:
     elapsed_sec: float
 
 
-def build_prompt(glossary: list[str], mode: str = "natural_clean") -> str:
+def build_prompt(
+    glossary: list[str],
+    mode: str = "natural_clean",
+    context_hint: str = "",
+) -> str:
     """Build deterministic dictation prompt for Indonesian/English code-switching."""
     glossary_clause = ""
     if glossary:
@@ -84,11 +88,18 @@ def build_prompt(glossary: list[str], mode: str = "natural_clean") -> str:
             f" Prefer these exact spellings when phonetically matched: {terms}."
         )
 
+    context_clause = ""
+    if context_hint.strip():
+        context_clause = (
+            " Active screen/workspace context (use ONLY to disambiguate names and technical terms, "
+            f"never copy unspoken text): {context_hint.strip()}."
+        )
+
     if mode == "verbatim":
         return (
             "Transcribe the spoken audio verbatim in its original language "
             "(Indonesian, English, or mixed Indonesian-English)."
-            f"{glossary_clause} "
+            f"{glossary_clause}{context_clause} "
             "Output ONLY the transcribed text. Never answer questions, never explain, never wrap in quotes or markdown."
         )
 
@@ -97,7 +108,7 @@ def build_prompt(glossary: list[str], mode: str = "natural_clean") -> str:
         "(Indonesian, English, or mixed Indonesian-English code-switching). "
         "Add natural punctuation and capitalization, and remove spoken hesitation fillers "
         "(such as 'eee', 'emm', 'anu', 'eh') while preserving the speaker's exact casual tone and meaning."
-        f"{glossary_clause} "
+        f"{glossary_clause}{context_clause} "
         "Output ONLY the final cleaned transcript text. Never answer questions, never add commentary, prefixes, quotes, or markdown."
     )
 
@@ -148,6 +159,7 @@ def _transcribe_gemini(
     cfg: dict[str, Any],
     model_override: str | None = None,
     config_dir: Path | None = None,
+    context_hint: str = "",
 ) -> TranscriptResult:
     api_key = resolve_api_key("gemini", config_dir=config_dir)
     if not api_key:
@@ -157,7 +169,7 @@ def _transcribe_gemini(
     model = model_override or gcfg["model"]
     timeout = float(gcfg.get("timeout_sec", 20))
     mode = gcfg.get("mode", "natural_clean")
-    prompt = build_prompt(glossary, mode=mode)
+    prompt = build_prompt(glossary, mode=mode, context_hint=context_hint)
     audio_b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
     mime_type = detect_audio_mime(audio_path)
 
@@ -233,6 +245,7 @@ def _transcribe_nvidia(
     cfg: dict[str, Any],
     model_override: str | None = None,
     config_dir: Path | None = None,
+    context_hint: str = "",
 ) -> TranscriptResult:
     api_key = resolve_api_key("nvidia", config_dir=config_dir)
     if not api_key:
@@ -243,7 +256,11 @@ def _transcribe_nvidia(
     model = model_override or ncfg["model"]
     timeout = float(ncfg.get("timeout_sec", 25))
     enable_thinking = bool(ncfg.get("enable_thinking", False))
-    prompt = build_prompt(glossary, mode=cfg["gemini"].get("mode", "natural_clean"))
+    prompt = build_prompt(
+        glossary,
+        mode=cfg["gemini"].get("mode", "natural_clean"),
+        context_hint=context_hint,
+    )
 
     with _ensure_wav_or_mp3(audio_path) as (ready_path, fmt):
         audio_b64 = base64.b64encode(ready_path.read_bytes()).decode("ascii")
@@ -566,6 +583,8 @@ def transcribe_with_provider(
     cfg: dict[str, Any],
     model_override: str | None = None,
     config_dir: Path | None = None,
+    context_hint: str = "",
+    corrections: dict[str, str] | None = None,
 ) -> TranscriptResult:
     """Transcribe audio with one explicitly selected provider."""
     adapters = {
@@ -578,7 +597,16 @@ def transcribe_with_provider(
     adapter = adapters.get(provider)
     if adapter is None:
         raise TranscriptionError(f"Unknown provider: {provider}")
-    return adapter(audio_path, glossary, cfg, model_override=model_override, config_dir=config_dir)
+    kwargs: dict[str, Any] = {
+        "model_override": model_override,
+        "config_dir": config_dir,
+    }
+    if provider in ("gemini", "nvidia") and context_hint:
+        kwargs["context_hint"] = context_hint
+    result = adapter(audio_path, glossary, cfg, **kwargs)
+    if corrections:
+        result = dataclasses.replace(result, text=apply_corrections(result.text, corrections))
+    return result
 
 
 def transcribe_audio(
@@ -588,6 +616,8 @@ def transcribe_audio(
     provider_override: str | None = None,
     model_override: str | None = None,
     config_dir: Path | None = None,
+    context_hint: str = "",
+    corrections: dict[str, str] | None = None,
 ) -> TranscriptResult:
     """Transcribe audio using provider_override or walking cfg['provider_chain'] with auto-fallback."""
     if provider_override:
@@ -598,6 +628,8 @@ def transcribe_audio(
             cfg,
             model_override=model_override,
             config_dir=config_dir,
+            context_hint=context_hint,
+            corrections=corrections,
         )
 
     errors: list[str] = []
@@ -609,6 +641,8 @@ def transcribe_audio(
                 glossary,
                 cfg,
                 config_dir=config_dir,
+                context_hint=context_hint,
+                corrections=corrections,
             )
         except Exception as exc:
             errors.append(f"{provider}: {exc}")

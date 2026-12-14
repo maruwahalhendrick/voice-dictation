@@ -163,6 +163,34 @@ class TestTranscriber(unittest.TestCase):
             self.assertIn("gemini", str(ctx.exception))
             self.assertIn("nvidia", str(ctx.exception))
 
+    def test_build_prompt_includes_context_hint_guardrail(self):
+        p = build_prompt(
+            ["Katsyaa"],
+            mode="natural_clean",
+            context_hint="App: Gnome-terminal | Workspace: katsyaa-desktop",
+        )
+        self.assertIn("Katsyaa", p)
+        self.assertIn("Workspace: katsyaa-desktop", p)
+        self.assertIn("never copy unspoken text", p)
+
+    def test_transcribe_audio_applies_deterministic_corrections(self):
+        fake_resp = _mock_response(
+            200,
+            {"outputs": [{"type": "text", "text": "Buka maskot Kapersky di proyek ini."}]},
+        )
+        with patch("httpx.post", return_value=fake_resp), patch(
+            "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+        ):
+            res = transcribe_audio(
+                self.audio,
+                self.glossary,
+                self.cfg,
+                provider_override="gemini",
+                context_hint="Workspace: katsyaa-desktop",
+                corrections={"kapersky": "Katsyaa"},
+            )
+            self.assertEqual(res.text, "Buka maskot Katsyaa di proyek ini.")
+
 
 if __name__ == "__main__":
     unittest.main()
