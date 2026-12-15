@@ -8,6 +8,7 @@ from voice_dictation.config import DEFAULT_CONFIG
 from voice_dictation.context import (
     extract_proper_nouns_from_text,
     extract_terms_from_identifier,
+    extract_terms_from_window_title,
     gather_context,
     harvest_session_terms,
     harvest_workspace_terms,
@@ -22,6 +23,7 @@ class TestContext(unittest.TestCase):
         self.assertEqual(extract_terms_from_identifier("edlink-audit"), ["Edlink"])
         self.assertEqual(extract_terms_from_identifier("Prospera.md"), ["Prospera"])
         self.assertEqual(extract_terms_from_identifier(".env"), [])
+        self.assertEqual(extract_terms_from_window_title("π - marwhal"), ["Pi", "Pi CLI"])
 
     def test_extract_proper_nouns_and_sanitize_title_redact_secrets(self):
         dirty = "API sk-1234567890abcdef12345678 https://example.com/app?token=secretvalue Katsyaa"

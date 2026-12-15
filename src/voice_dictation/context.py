@@ -298,6 +298,21 @@ def _pick_best_cwd(cwds: list[Path], window_title: str) -> Path | None:
     return max(cwds, key=lambda p: len(p.parts))
 
 
+def extract_terms_from_window_title(title: str) -> list[str]:
+    """Extract proper nouns, folder segments, and known symbol aliases (e.g. π -> Pi CLI) from window title."""
+    if not title:
+        return []
+    terms: list[str] = []
+    if "π" in title:
+        terms.extend(["Pi", "Pi CLI"])
+    terms.extend(extract_proper_nouns_from_text(title, min_count=1))
+    # Also catch lowercase hyphenated folder names visible in terminal titles (e.g. ~/.../katsyaa-desktop).
+    for path_seg in re.findall(r"[~/][A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", title):
+        last_seg = path_seg.rstrip("/").rsplit("/", 1)[-1]
+        terms.extend(extract_terms_from_identifier(last_seg))
+    return _dedupe_terms(terms)
+
+
 def capture_active_window_context() -> tuple[str, str, str, list[str]]:
     """Capture active X11 app class, sanitized title, workspace CWD name, and extracted terms."""
     if not os.environ.get("DISPLAY"):
@@ -355,11 +370,7 @@ def capture_active_window_context() -> tuple[str, str, str, list[str]]:
             pass
 
     if title:
-        terms.extend(extract_proper_nouns_from_text(title, min_count=1))
-        # Also catch lowercase hyphenated folder names visible in terminal titles (e.g. ~/.../katsyaa-desktop).
-        for path_seg in re.findall(r"[~/][A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", title):
-            last_seg = path_seg.rstrip("/").rsplit("/", 1)[-1]
-            terms.extend(extract_terms_from_identifier(last_seg))
+        terms.extend(extract_terms_from_window_title(title))
 
     return app_class, title, cwd_name, _dedupe_terms(terms)
 

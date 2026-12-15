@@ -258,6 +258,28 @@ class TestTranscriber(unittest.TestCase):
         self.assertTrue(is_whisper_hallucination("Thank you for watching."))
         self.assertFalse(is_whisper_hallucination("Terima kasih bro, lanjut aja."))
 
+    def test_gemini_transcribe_failure_falls_back_to_flash_lite_before_whisper(self):
+        urls = []
+
+        def fake_post(url, *, headers=None, json=None, **kw):
+            urls.append(url)
+            if "interactions" in url:
+                return _mock_response(503, {"error": "unavailable"})
+            return _mock_response(
+                200,
+                {"candidates": [{"content": {"parts": [{"text": "Fallback flash-lite sukses."}]}}]},
+            )
+
+        with patch("httpx.post", side_effect=fake_post), patch(
+            "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+        ), patch("time.sleep"):
+            res = transcribe_audio(self.audio, self.glossary, self.cfg)
+        self.assertEqual(res.provider, "gemini")
+        self.assertEqual(res.model, "gemini-3.5-flash-lite")
+        self.assertEqual(res.text, "Fallback flash-lite sukses.")
+        self.assertTrue(any("interactions" in u for u in urls))
+        self.assertTrue(any("gemini-3.5-flash-lite:generateContent" in u for u in urls))
+
 
 if __name__ == "__main__":
     unittest.main()

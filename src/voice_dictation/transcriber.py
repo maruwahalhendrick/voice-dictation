@@ -287,26 +287,15 @@ def _post_with_retry(
     raise TranscriptionError(f"Request failed: {last_exc}")
 
 
-def _transcribe_gemini(
-    audio_path: Path,
-    glossary: list[str],
-    cfg: dict[str, Any],
-    model_override: str | None = None,
-    config_dir: Path | None = None,
-    context_hint: str = "",
+def _call_gemini_model(
+    model: str,
+    *,
+    api_key: str,
+    audio_b64: str,
+    mime_type: str,
+    prompt: str,
+    timeout: float,
 ) -> TranscriptResult:
-    api_key = resolve_api_key("gemini", config_dir=config_dir)
-    if not api_key:
-        raise TranscriptionError("GEMINI_API_KEY not found in env, .env, or keyring")
-
-    gcfg = cfg["gemini"]
-    model = model_override or gcfg["model"]
-    timeout = float(gcfg.get("timeout_sec", 45))
-    mode = gcfg.get("mode", "natural_clean")
-    prompt = build_prompt(glossary, mode=mode, context_hint=context_hint)
-    audio_b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
-    mime_type = detect_audio_mime(audio_path)
-
     headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": api_key,
@@ -371,6 +360,52 @@ def _transcribe_gemini(
     if not text:
         raise TranscriptionError(f"Gemini ({model}) returned empty transcript")
     return TranscriptResult(text=text, provider="gemini", model=model, elapsed_sec=elapsed)
+
+
+def _transcribe_gemini(
+    audio_path: Path,
+    glossary: list[str],
+    cfg: dict[str, Any],
+    model_override: str | None = None,
+    config_dir: Path | None = None,
+    context_hint: str = "",
+) -> TranscriptResult:
+    api_key = resolve_api_key("gemini", config_dir=config_dir)
+    if not api_key:
+        raise TranscriptionError("GEMINI_API_KEY not found in env, .env, or keyring")
+
+    gcfg = cfg["gemini"]
+    model = model_override or gcfg["model"]
+    timeout = float(gcfg.get("timeout_sec", 45))
+    mode = gcfg.get("mode", "natural_clean")
+    prompt = build_prompt(glossary, mode=mode, context_hint=context_hint)
+    audio_b64 = base64.b64encode(audio_path.read_bytes()).decode("ascii")
+    mime_type = detect_audio_mime(audio_path)
+
+    try:
+        return _call_gemini_model(
+            model,
+            api_key=api_key,
+            audio_b64=audio_b64,
+            mime_type=mime_type,
+            prompt=prompt,
+            timeout=timeout,
+        )
+    except TranscriptionError as primary_exc:
+        fallback_model = gcfg.get("transcribe_model")
+        if model_override is not None or not fallback_model or fallback_model == model:
+            raise
+        try:
+            return _call_gemini_model(
+                fallback_model,
+                api_key=api_key,
+                audio_b64=audio_b64,
+                mime_type=mime_type,
+                prompt=prompt,
+                timeout=timeout,
+            )
+        except Exception as fallback_exc:
+            raise TranscriptionError(f"{primary_exc} | fallback {fallback_model}: {fallback_exc}") from fallback_exc
 
 
 def _transcribe_nvidia(
