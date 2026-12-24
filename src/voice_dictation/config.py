@@ -24,13 +24,92 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "cache_ttl_sec": 120, "max_dynamic_terms": 30,
         "workspace_roots": [str(Path.home() / p) for p in ("Projects", "hermes-default-workspace", "Forged Lavente/03_WIKI/projects")],
     },
+    "cleanup": {"enabled": True, "model": "gemini-3.5-flash-lite", "min_words": 8, "timeout_sec": 12},
     "vision": {"enabled": True, "model": "gemini-3.5-flash-lite", "max_width": 1024, "jpeg_quality": 6, "extra_sensitive_patterns": []},
 }
 
 DEFAULT_GLOSSARY: list[str] = [
     "Hermes", "AGY", "Antigravity", "NeuralKats", "Forged Lavente", "Forged Mind OS",
     "ThinkPad", "Supabase", "Playwright", "GitHub", "API", "Docker", "Three.js", "HyperFrames",
+    "LLM", "Freebuff", "Katsyaa", "Fashionia", "Nicole", "Axel", "Kak Tata", "Edlink",
+    "Pi CLI", "LifeOS", "Second Brain", "Granola", "Wispr Flow", "Nemotron", "120B",
+    "Nemotron 3.5 Super 120B", "NVIDIA NIM", "SPA HTML", "Ngrok", "XAMPP", "MariaDB", "Postgres",
+    "abel-TI23", "Maruwahal Hendrick", "HMW Stuff", "Lynk.id", "Biznet Gio", "sysctl", "README",
+    "DDL", "DML", "tool calling", "model picker", "Naufal", "SCP", "STT", "auto-learn", "glosarium",
+    "refusal", "auxiliary model", "Gateway Telegram", "Ibu Moneyta", "Antigravity CLI",
+    "Cloudflare", "Canva", "Nano Banana",
 ]
+
+DEFAULT_CORRECTIONS: dict[str, str] = {
+    "@link": "Edlink",
+    "anti gravity": "Antigravity",
+    "anti-graph": "Antigravity",
+    "anti-gravity": "Antigravity",
+    "atling": "Edlink",
+    "auto loan": "auto-learn",
+    "auxilary": "auxiliary",
+    "abelti23": "abel-TI23",
+    "bagian redmi": "bagian README",
+    "cv hmw staff": "CV HMW Stuff",
+    "dengan novel": "dengan Naufal",
+    "di novel": "di Naufal",
+    "di redmi": "di README",
+    "dikteasi": "diktasi",
+    "dldml": "DDL, DML",
+    "fashionesia": "Fashionia",
+    "fasionia": "Fashionia",
+    "file redmi": "file README",
+    "free buff": "Freebuff",
+    "freebuf": "Freebuff",
+    "freepbx desktop": "Freebuff desktop",
+    "gateway teleran": "Gateway Telegram",
+    "golossariumnya": "glosariumnya",
+    "groq atau whisper flow": "Granola atau Wispr Flow",
+    "groq atau wispr flow": "Granola atau Wispr Flow",
+    "halo fred": "Halo, bre",
+    "halo, fred": "Halo, bre",
+    "ibu mona ita": "Ibu Moneyta",
+    "ibu moneita": "Ibu Moneyta",
+    "ibu moneta": "Ibu Moneyta",
+    "kacie ya": "Katsyaa",
+    "kapersky": "Katsyaa",
+    "kaspersky desktop": "Katsyaa Desktop",
+    "kata excel": "Kata Axel",
+    "kata teh": "Kak Tata",
+    "katata": "Kak Tata",
+    "link tree": "Lynk.id",
+    "linktree": "Lynk.id",
+    "live os": "LifeOS",
+    "marwahlaendrik": "Maruwahal Hendrick",
+    "model speaker": "model picker",
+    "model speakernya": "model pickernya",
+    "moneita": "Moneyta",
+    "nano banana": "Nano Banana",
+    "nano banananya": "Nano Banana-nya",
+    "nicol": "Nicole",
+    "nemotron transcribe": "Nemotron Transcribe",
+    "noval": "Naufal",
+    "nvganim": "NVIDIA NIM",
+    "pak haji kakakmu": "Kalau kamu",
+    "pakai tie": "pakai Pi",
+    "pcli": "Pi CLI",
+    "punya novel": "punya Naufal",
+    "ram picketway": "RAM Pi Gateway",
+    "repoya": "reponya",
+    "review show": "refusal",
+    "second brand": "Second Brain",
+    "sesi p": "sesi Pi",
+    "si b": "si Pi",
+    "sini call": "si Nicole",
+    "sinikolnya": "si Nicole-nya",
+    "sphtml": "SPA HTML",
+    "system cl tuh ctl": "sysctl",
+    "tanggapan layar": "tangkapan layar",
+    "toll calling": "tool calling",
+    "untuk kata-kata sendiri": "untuk Kak Tata sendiri",
+    "whisper flow": "Wispr Flow",
+    "yang novel": "yang Naufal",
+}
 
 _KEYRING_SNIPPET = (
     "import sys, secretstorage; bus = secretstorage.dbus_init(); "
@@ -107,6 +186,25 @@ def save_correction(wrong: str, right: str, config_dir: Path | None = None) -> d
     (target / "corrections.json").write_text(json.dumps(ordered, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     add_glossary_term(r, config_dir=target)
     return ordered
+
+
+def sync_defaults(config_dir: Path | None = None) -> tuple[list[str], list[tuple[str, str]]]:
+    """Merge missing DEFAULT_GLOSSARY terms and DEFAULT_CORRECTIONS rules without overwriting user entries."""
+    target = config_dir or DEFAULT_CONFIG_DIR
+    target.mkdir(parents=True, exist_ok=True)
+    added_terms = [t for t in DEFAULT_GLOSSARY if add_glossary_term(t, config_dir=target)]
+    corrs = load_corrections(config_dir=target)
+    existing_low = {k.lower() for k in corrs}
+    added_corrs: list[tuple[str, str]] = []
+    for wrong, right in DEFAULT_CORRECTIONS.items():
+        if wrong.lower() not in existing_low:
+            corrs[wrong] = right
+            existing_low.add(wrong.lower())
+            added_corrs.append((wrong, right))
+    if added_corrs:
+        ordered = dict(sorted(corrs.items(), key=lambda kv: kv[0].lower()))
+        (target / "corrections.json").write_text(json.dumps(ordered, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return added_terms, added_corrs
 
 
 @functools.lru_cache(maxsize=64)

@@ -11,6 +11,7 @@ from voice_dictation.cli import (
     cmd_fix,
     cmd_history,
     cmd_learn,
+    cmd_sync_defaults,
     cmd_test_file,
     cmd_toggle,
 )
@@ -149,6 +150,21 @@ class TestCLI(unittest.TestCase):
                     0,
                 )
             self.assertEqual(load_corrections(config_dir=cfg_dir)["atling"], "Edlink")
+
+    def test_cli_sync_defaults_and_history_cleanup_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp) / "cfg"
+            state_dir = Path(tmp) / "state"
+            self.assertEqual(cmd_sync_defaults(config_dir=cfg_dir), 0)
+            self.assertEqual(load_corrections(config_dir=cfg_dir)["linktree"], "Lynk.id")
+            append_history(
+                TranscriptResult("Lu cek di reponya.", "gemini", "gemini-3.5-transcribe", 1.8, raw_text="Ee lu cek di di repoya.", cleanup_used=True),
+                duration_sec=5.0,
+                state_dir=state_dir,
+            )
+            row = json.loads((state_dir / "history.jsonl").read_text(encoding="utf-8").splitlines()[0])
+            self.assertTrue(row["cleanup_used"])
+            self.assertEqual(row["raw_text"], "Ee lu cek di di repoya.")
 
 
 if __name__ == "__main__":

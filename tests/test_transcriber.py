@@ -8,10 +8,12 @@ import httpx
 
 from voice_dictation.config import DEFAULT_CONFIG
 from voice_dictation.transcriber import (
+    TranscriptResult,
     TranscriptionError,
     _decode_riva_recognize_response,
     _encode_riva_recognize_request,
     build_prompt,
+    clean_transcript_text,
     detect_audio_mime,
     is_whisper_hallucination,
     transcribe_audio,
@@ -127,7 +129,7 @@ class TestTranscriber(unittest.TestCase):
     def test_fallback_chain_moves_from_failed_gemini_to_nvidia_whisper(self):
         with patch("voice_dictation.transcriber._transcribe_gemini", side_effect=TranscriptionError("rate limit")), \
              patch("voice_dictation.transcriber._transcribe_nvidia_whisper") as mock_nw:
-            mock_nw.return_value = MagicMock(provider="nvidia-whisper", text="Fallback whisper ok.")
+            mock_nw.return_value = TranscriptResult("Fallback whisper ok.", "nvidia-whisper", "openai/whisper-large-v3 (id)", 1.0)
             res = transcribe_audio(self.audio, self.glossary, self.cfg)
             self.assertEqual(res.provider, "nvidia-whisper")
             self.assertEqual(res.text, "Fallback whisper ok.")
@@ -279,6 +281,75 @@ class TestTranscriber(unittest.TestCase):
         self.assertEqual(res.text, "Fallback flash-lite sukses.")
         self.assertTrue(any("interactions" in u for u in urls))
         self.assertTrue(any("gemini-3.5-flash-lite:generateContent" in u for u in urls))
+
+    def test_clean_transcript_text_strips_fillers_stutters_and_preserves_reduplications(self):
+        self.assertEqual(clean_transcript_text("Oke, Bro. eh, ceritanya gua cek ee di di katalog."), "Oke, Bro. Ceritanya gua cek di katalog.")
+        self.assertEqual(clean_transcript_text("Config. Hmm. Cron token wise."), "Config. Cron token wise.")
+        self.assertEqual(clean_transcript_text("Config. Hmm. Cron token wise. Tunggu..."), "Config. Cron token wise. Tunggu...")
+        self.assertEqual(clean_transcript_text("Oh, by the way, lebih lebih lebih sederhana."), "By the way, lebih sederhana.")
+        self.assertEqual(clean_transcript_text("Langsung langsung cek konteksnya konteksnya."), "Langsung cek konteksnya.")
+        self.assertEqual(clean_transcript_text("Eh, enggak jadi, itu fitur-fitur bener-bener bagus."), "Eh, enggak jadi, itu fitur-fitur bener-bener bagus.")
+        self.assertEqual(clean_transcript_text("Tes satu satu dan pakai em dash 10 mm."), "Tes satu satu dan pakai em dash 10 mm.")
+        self.assertEqual(clean_transcript_text("Pindahin ee ke .env aja."), "Pindahin ke .env aja.")
+        self.assertEqual(clean_transcript_text("Oke. Ee halo. npm run dev."), "Oke. Halo. npm run dev.")
+        self.assertEqual(clean_transcript_text("di ee di katalog"), "di katalog")
+        self.assertEqual(clean_transcript_text("Ee, hmm, oh."), "")
+        once = clean_transcript_text("Ee lu cek di di eh reponya ya, hmm. Oh, oke.")
+        self.assertEqual(clean_transcript_text(once), once)
+
+    def test_whisper_hallucination_filter_catches_repeated_loops(self):
+        self.assertTrue(is_whisper_hallucination("terima kasih terima kasih terima kasih"))
+        self.assertTrue(is_whisper_hallucination("hai hai hai hai"))
+        self.assertTrue(is_whisper_hallucination("halo, halo, halo!"))
+        self.assertFalse(is_whisper_hallucination("Hai bro, cek repo ini."))
+
+    def test_build_prompt_mentions_ee_oh_hmm_and_stutters(self):
+        p = build_prompt(["Lynk.id", "Freebuff"], mode="natural_clean")
+        for tok in ("'ee'", "'eh'", "'oh'", "'hmm'", "stutters", "Lynk.id"):
+            self.assertIn(tok, p)
+
+    def test_llm_cleanup_pass_polishes_rambling_and_blocks_unsafe_edits(self):
+        calls = []
+
+        def fake_clean(url, *, headers=None, json=None, **kw):
+            calls.append(url)
+            if "interactions" in url:
+                return _mock_response(200, {"outputs": [{"type": "text", "text": "Oke saya belum tahu saya belum tahu apakah linktree ini jalan atau enggak ya."}]})
+            return _mock_response(200, {"candidates": [{"content": {"parts": [{"text": "Oke, saya belum tahu apakah linktree ini jalan atau enggak."}]}}]})
+
+        with patch("httpx.post", side_effect=fake_clean), patch(
+            "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+        ):
+            res = transcribe_audio(
+                self.audio, self.glossary, self.cfg, provider_override="gemini",
+                corrections={"linktree": "Lynk.id"},
+            )
+        self.assertTrue(res.cleanup_used)
+        self.assertEqual(res.text, "Oke, saya belum tahu apakah Lynk.id ini jalan atau enggak.")
+        self.assertIn("saya belum tahu saya belum tahu", res.raw_text)
+        self.assertEqual(len(calls), 2)
+
+        # Negation flip must be rejected by safety guard
+        def fake_flip(url, *, headers=None, json=None, **kw):
+            if "interactions" in url:
+                return _mock_response(200, {"outputs": [{"type": "text", "text": "Jangan eksekusi dulu untuk perubahan database di repo ini ya."}]})
+            return _mock_response(200, {"candidates": [{"content": {"parts": [{"text": "Eksekusi dulu untuk perubahan database di repo ini."}]}}]})
+
+        with patch("httpx.post", side_effect=fake_flip), patch(
+            "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+        ):
+            res2 = transcribe_audio(self.audio, self.glossary, self.cfg, provider_override="gemini")
+        self.assertFalse(res2.cleanup_used)
+        self.assertIn("Jangan eksekusi", res2.text)
+
+        # Verbatim mode must preserve fillers and skip cleanup pass
+        self.cfg["gemini"]["mode"] = "verbatim"
+        with patch("httpx.post", return_value=_mock_response(200, {"outputs": [{"type": "text", "text": "Ee lu cek di di repo."}]})) as mpost, patch(
+            "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+        ):
+            res3 = transcribe_audio(self.audio, self.glossary, self.cfg, provider_override="gemini")
+        self.assertEqual(res3.text, "Ee lu cek di di repo.")
+        self.assertEqual(mpost.call_count, 1)
 
 
 if __name__ == "__main__":

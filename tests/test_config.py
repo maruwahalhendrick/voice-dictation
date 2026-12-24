@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from voice_dictation.config import (
+    DEFAULT_CORRECTIONS,
     DEFAULT_GLOSSARY,
     add_glossary_term,
     apply_corrections,
@@ -14,6 +15,7 @@ from voice_dictation.config import (
     load_glossary,
     resolve_api_key,
     save_correction,
+    sync_defaults,
 )
 
 
@@ -91,9 +93,9 @@ class TestConfig(unittest.TestCase):
     def test_add_glossary_term_and_corrections_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_dir = Path(tmp)
-            self.assertTrue(add_glossary_term("Katsyaa", config_dir=cfg_dir))
-            self.assertFalse(add_glossary_term("katsyaa", config_dir=cfg_dir))
-            self.assertIn("Katsyaa", load_glossary(config_dir=cfg_dir))
+            self.assertTrue(add_glossary_term("CustomMascot", config_dir=cfg_dir))
+            self.assertFalse(add_glossary_term("custommascot", config_dir=cfg_dir))
+            self.assertIn("CustomMascot", load_glossary(config_dir=cfg_dir))
 
             save_correction("kapersky", "Katsyaa", config_dir=cfg_dir)
             save_correction("gateway teleran", "Gateway Telegram", config_dir=cfg_dir)
@@ -108,6 +110,46 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(
                 fixed,
                 "Cek Katsyaa di Gateway Telegram sekarang, bukan kaperskynya.",
+            )
+
+    def test_sync_defaults_merges_without_overwriting_and_applies_confirmed_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp)
+            cfg_dir.mkdir(exist_ok=True)
+            (cfg_dir / "glossary.txt").write_text("Hermes\n", encoding="utf-8")
+            save_correction("linktree", "CustomLink", config_dir=cfg_dir)
+            added_t, added_c = sync_defaults(config_dir=cfg_dir)
+            self.assertIn("Lynk.id", added_t)
+            self.assertIn("SCP", added_t)
+            self.assertIn("Naufal", added_t)
+            self.assertTrue(any(w == "@link" for w, _ in added_c))
+            corrs = load_corrections(config_dir=cfg_dir)
+            self.assertEqual(corrs["linktree"], "CustomLink")
+            self.assertEqual(
+                apply_corrections(
+                    "Cek tugas di @link, buka nvganim untuk sphtml, dan model speakernya mati.",
+                    corrs,
+                ),
+                "Cek tugas di Edlink, buka NVIDIA NIM untuk SPA HTML, dan model pickernya mati.",
+            )
+            self.assertEqual(
+                apply_corrections("Bandingin punya novel dan cek linktree.", DEFAULT_CORRECTIONS),
+                "Bandingin punya Naufal dan cek Lynk.id.",
+            )
+            self.assertEqual(
+                apply_corrections("Halo, Fred. Cek ini.", DEFAULT_CORRECTIONS),
+                "Halo, bre. Cek ini.",
+            )
+            self.assertEqual(
+                apply_corrections("Halo Fred, cek ini.", DEFAULT_CORRECTIONS),
+                "Halo, bre, cek ini.",
+            )
+            self.assertEqual(
+                apply_corrections(
+                    "Tanya Ibu Moneita, Ibu Moneta, dan Ibu Mona Ita soal anti-gravity CLI, anti-graph, serta nano banananya.",
+                    DEFAULT_CORRECTIONS,
+                ),
+                "Tanya Ibu Moneyta, Ibu Moneyta, dan Ibu Moneyta soal Antigravity CLI, Antigravity, serta Nano Banana-nya.",
             )
 
 

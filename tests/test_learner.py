@@ -60,6 +60,8 @@ class TestLearner(unittest.TestCase):
     def test_analyze_history_and_apply_suggestions_end_to_end(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_dir = Path(tmp) / "cfg"
+            cfg_dir.mkdir(parents=True, exist_ok=True)
+            (cfg_dir / "glossary.txt").write_text("Hermes\n", encoding="utf-8")
             state_dir = Path(tmp) / "state"
             records = [
                 {"provider": "gemini", "text": "Cek tugas gua di atling dan buka ComfyUI."},

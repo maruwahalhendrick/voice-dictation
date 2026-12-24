@@ -111,6 +111,26 @@ class TestContext(unittest.TestCase):
             self.assertIn("App: Gnome-terminal", ctx.prompt_hint())
             self.assertTrue((state_dir / "context_cache.json").is_file())
 
+    def test_gather_context_filters_noisy_stopwords_and_camelcase_fragments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = root / "ws"
+            (ws / "neural-kats-generate-hero-recap").mkdir(parents=True)
+            cfg = {
+                **DEFAULT_CONFIG,
+                "context": {**DEFAULT_CONFIG["context"], "workspace_roots": [str(ws)], "cache_ttl_sec": 0},
+            }
+            ctx = gather_context(
+                cfg,
+                static_glossary=["NeuralKats", "LifeOS"],
+                include_window=False,
+                state_dir=root / "state",
+                agy_brain_dir=root / "no-agy",
+                hermes_db=root / "no.db",
+            )
+            for noisy in ("Neural", "Kats", "Generate", "Hero", "Recap"):
+                self.assertNotIn(noisy, ctx.dynamic_terms)
+
 
 if __name__ == "__main__":
     unittest.main()

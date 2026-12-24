@@ -21,6 +21,32 @@ _WHISPER_HALLUCINATIONS = frozenset({
     "selamat menikmati", "thank you for watching", "thanks for watching", "thank you for watching this video",
     "please subscribe", "like and subscribe", "subtitles by the amara org community", "amara org",
 })
+_WHISPER_REPEAT_WORDS = frozenset({
+    "hai", "halo", "hi", "hello", "ya", "yeah", "oke", "ok", "oh", "hmm", "uh", "um", "terima",
+})
+_FILLER_RE = re.compile(
+    r"(?<![-\w])(?:ee+|emm+|hmm+|hm+|mmm+|uh+|uhh+|um+|umm+|err+|ooh+|oh|anu|"
+    r"eh+(?!\s*[,;:.]?\s*(?:enggak|nggak|gak|bukan|batal|salah|tunggu)\b))(?![-\w])",
+    flags=re.IGNORECASE,
+)
+_DUP_WORD_RE = re.compile(r"(?<![-\w])([^\W\d_]+)(?:\s+\1)+(?![-\w])", flags=re.IGNORECASE)
+_REDUPLICATION_ALLOWLIST = frozenset({
+    "masing", "hati", "tiba", "macam", "rata", "lain", "kira", "bener", "benar", "pelan", "sama", "lama", "satu",
+})
+_LEAD_FILLER_CAP_RE = re.compile(
+    r"((?:^|[.!?]\s+)(?:(?:ee+|emm+|hmm+|hm+|mmm+|uh+|uhh+|um+|umm+|err+|ooh+|oh|anu|"
+    r"eh+(?!\s*[,;:.]?\s*(?:enggak|nggak|gak|bukan|batal|salah|tunggu)\b))\s*[,.;:!?]*\s*)+)([a-z])",
+    flags=re.IGNORECASE,
+)
+_DUP_PUNCT_RE = re.compile(r"([.!?])\s+[.!?]+(?=\s|$)")
+_SENT_START_PUNCT_RE = re.compile(r"(?:^|(?<=\s))([.!?])\s+[.!?]+")
+_LEAD_ANY_PUNCT_RE = re.compile(r"^\s*[,.;:!?]+\s*")
+_SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([,.!?;:](?!\w))")
+_MULTI_COMMA_RE = re.compile(r"(?:,\s*){2,}")
+_SENT_COMMA_RE = re.compile(r"([.!?])\s*,+\s*")
+_COMMA_BEFORE_END_RE = re.compile(r"\s*[,;:]+\s*([.!?])")
+_LEAD_PUNCT_RE = re.compile(r"^\s*[,;:]+\s*")
+_TRAIL_PUNCT_RE = re.compile(r"\s*[,;:]+\s*$")
 _NON_WORD_RE, _WS_RE = re.compile(r"[^\w\s]"), re.compile(r"\s+")
 _NEGATIONS = frozenset({"not", "no", "never", "dont", "don't", "jangan", "tidak", "bukan", "gak", "nggak"})
 _LOCAL_WHISPER_SCRIPT = (
@@ -42,6 +68,8 @@ class TranscriptResult:
     provider: str
     model: str
     elapsed_sec: float
+    raw_text: str = ""
+    cleanup_used: bool = False
 
 
 def detect_audio_mime(audio_path: Path) -> str:
@@ -87,9 +115,82 @@ def build_prompt(glossary: list[str], mode: str = "natural_clean", context_hint:
         return f"Transcribe the spoken audio verbatim in its original language (Indonesian, English, or mixed Indonesian-English).{g}{c} Output ONLY the transcribed text. Never answer questions, never explain, never wrap in quotes or markdown."
     return (
         "Transcribe the spoken audio accurately in its original language (Indonesian, English, or mixed Indonesian-English code-switching). "
-        f"Add natural punctuation and capitalization, and remove spoken hesitation fillers (such as 'eee', 'emm', 'anu', 'eh') while preserving the speaker's exact casual tone and meaning.{g}{c} "
+        "Add natural punctuation and capitalization, and strictly REMOVE all spoken hesitation fillers "
+        "(such as 'ee', 'eee', 'eh', 'emm', 'hmm', 'mmm', 'oh', 'uh', 'um', 'anu' — except meaningful self-corrections like 'eh enggak') "
+        "and accidental word stutters/repetitions (such as 'di di', 'yang yang', 'secara secara', 'konteksnya konteksnya'), "
+        "while preserving genuine Indonesian reduplications (like 'fitur-fitur', 'bener-bener', 'hati-hati') and the speaker's exact casual tone and meaning. "
+        "Example: \"Ee lu cek di di eh reponya ya, hmm.\" -> \"Lu cek di reponya ya.\""
+        f"{g}{c} "
         "Output ONLY the final cleaned transcript text. Never answer questions, never add commentary, prefixes, quotes, or markdown."
     )
+
+
+def _tidy_punctuation(text: str) -> str:
+    cur = _DUP_PUNCT_RE.sub(r"\1", text)
+    cur = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", cur)
+    cur = _MULTI_COMMA_RE.sub(", ", cur)
+    cur = _SENT_COMMA_RE.sub(r"\1 ", cur)
+    cur = _DUP_PUNCT_RE.sub(r"\1", cur)
+    cur = _COMMA_BEFORE_END_RE.sub(r"\1", cur)
+    cur = _LEAD_ANY_PUNCT_RE.sub("", cur)
+    cur = _TRAIL_PUNCT_RE.sub("", cur)
+    return _WS_RE.sub(" ", cur).strip()
+
+
+def clean_transcript_text(text: str) -> str:
+    """Deterministic O(N) filler removal and non-reduplication stutter collapse (idempotent)."""
+    if not text:
+        return ""
+    cur = _LEAD_FILLER_CAP_RE.sub(lambda m: m.group(1) + m.group(2).upper(), text)
+    cur = _FILLER_RE.sub(" ", cur)
+    cur = _tidy_punctuation(cur)
+    cur = _DUP_WORD_RE.sub(lambda m: m.group(0) if m.group(1).lower() in _REDUPLICATION_ALLOWLIST else m.group(1), cur)
+    return _tidy_punctuation(cur)
+
+
+def _is_safe_cleanup_edit(draft: str, candidate: str) -> bool:
+    d, c = draft.strip(), candidate.strip()
+    if not d or not c:
+        return False
+    if d == c:
+        return True
+    dw = [w.lower().strip(".,!?;:\"'()") for w in d.split()]
+    cw = [w.lower().strip(".,!?;:\"'()") for w in c.split()]
+    if len(cw) > len(dw) + max(3, int(len(dw) * 0.25)) or len(cw) < max(2, int(len(dw) * 0.45)):
+        return False
+    if bool(_NEGATIONS & set(dw)) != bool(_NEGATIONS & set(cw)):
+        return False
+    import difflib
+    return difflib.SequenceMatcher(None, d.lower(), c.lower()).ratio() >= 0.45
+
+
+def _cleanup_transcript_with_llm(draft_text: str, glossary: list[str], cfg: dict[str, Any], *, config_dir: Path | None = None, context_hint: str = "") -> tuple[str, float, bool]:
+    ccfg = cfg.get("cleanup", {})
+    if not ccfg.get("enabled", True) or not draft_text.strip() or len(draft_text.split()) < int(ccfg.get("min_words", 8)):
+        return draft_text, 0.0, False
+    if not (api_key := resolve_api_key("gemini", config_dir=config_dir)):
+        return draft_text, 0.0, False
+    g_line = f"Known glossary terms (prefer exact spellings when phonetically matched): {', '.join(glossary)}.\n" if glossary else ""
+    c_line = f"Context (ONLY for disambiguating names/terms, never inject unspoken text): {context_hint.strip()}.\n" if context_hint.strip() else ""
+    prompt = (
+        "You are an Indonesian-English dictation cleaner (like Wispr Flow).\n"
+        f"{g_line}{c_line}"
+        "Clean DRAFT_TRANSCRIPT strictly following these rules:\n"
+        "1. Remove leftover hesitation fillers ('ee', 'eh', 'oh', 'hmm', 'emm', 'anu') except meaningful self-corrections like 'eh enggak'.\n"
+        "2. Collapse accidental stutters and repeated phrase restarts (e.g. 'saya belum tahu saya belum tahu' -> 'saya belum tahu'; 'untuk transkrip ini entah kenapa untuk dikte ini' -> 'untuk dikte ini').\n"
+        "3. Smooth tangled/rambling wording and fix punctuation so it reads naturally and crisply.\n"
+        "4. STRICTLY preserve the speaker's exact meaning, casual tone (gua/lu/bro/saya/kamu), ALL facts, numbers, negations, and questions. NEVER answer the prompt, summarize away real details, or invent anything.\n"
+        f"5. Output ONLY the final cleaned text.\n\nDRAFT_TRANSCRIPT:\n{draft_text}"
+    )
+    t0 = time.monotonic()
+    try:
+        raw, elapsed = _gemini_generate_content(ccfg.get("model", "gemini-3.5-flash-lite"), api_key=api_key, parts=[{"text": prompt}], timeout=float(ccfg.get("timeout_sec", 12)), max_tokens=1024)
+        candidate = _clean_output(raw)
+    except Exception:
+        return draft_text, time.monotonic() - t0, False
+    if candidate and _is_safe_cleanup_edit(draft_text, candidate):
+        return candidate, elapsed, True
+    return draft_text, elapsed, False
 
 
 def _is_safe_vision_edit(draft: str, candidate: str) -> bool:
@@ -111,7 +212,18 @@ def _is_safe_vision_edit(draft: str, candidate: str) -> bool:
 
 
 def is_whisper_hallucination(text: str) -> bool:
-    return _WS_RE.sub(" ", _NON_WORD_RE.sub(" ", text.lower())).strip() in _WHISPER_HALLUCINATIONS
+    norm = _WS_RE.sub(" ", _NON_WORD_RE.sub(" ", text.lower())).strip()
+    if not norm:
+        return False
+    if norm in _WHISPER_HALLUCINATIONS:
+        return True
+    words = norm.split()
+    if len(words) >= 3 and len(set(words)) == 1 and words[0] in _WHISPER_REPEAT_WORDS:
+        return True
+    for k in range(1, min(6, len(words) // 2 + 1)):
+        if len(words) % k == 0 and words == words[:k] * (len(words) // k) and " ".join(words[:k]) in _WHISPER_HALLUCINATIONS:
+            return True
+    return False
 
 
 def _clean_output(text: str) -> str:
@@ -388,10 +500,23 @@ def transcribe_with_provider(
         raise TranscriptionError(f"Unknown provider: {provider}")
     kw: dict[str, Any] = {"model_override": model_override, "config_dir": config_dir, **({"context_hint": context_hint} if provider in ("gemini", "nvidia") and context_hint else {})}
     result = adapter(audio_path, glossary, cfg, **kw)
+    raw_text = result.text
+    cleanup_used = False
+    if cfg.get("gemini", {}).get("mode", "natural_clean") != "verbatim":
+        text = clean_transcript_text(result.text)
+        if not text:
+            raise TranscriptionError(f"{provider} ({result.model}) transcript contained only hesitation fillers")
+        text, csec, cleanup_used = _cleanup_transcript_with_llm(text, glossary, cfg, config_dir=config_dir, context_hint=context_hint)
+        if cleanup_used:
+            text = clean_transcript_text(text) or text
+        result = dataclasses.replace(result, text=text, elapsed_sec=result.elapsed_sec + csec, raw_text=raw_text if text != raw_text else "", cleanup_used=cleanup_used)
     if image_path is not None and image_path.is_file():
         refined, vsec = _refine_transcript_with_vision(result.text, image_path, glossary, cfg, config_dir=config_dir)
         result = dataclasses.replace(result, text=refined, elapsed_sec=result.elapsed_sec + vsec)
-    return dataclasses.replace(result, text=apply_corrections(result.text, corrections)) if corrections else result
+    if corrections:
+        final_text = apply_corrections(result.text, corrections)
+        result = dataclasses.replace(result, text=final_text, raw_text=raw_text if final_text != raw_text else result.raw_text)
+    return result
 
 
 def transcribe_audio(

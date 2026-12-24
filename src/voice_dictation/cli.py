@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from voice_dictation.config import DEFAULT_CONFIG_DIR, DEFAULT_STATE_DIR, add_glossary_term, load_config, load_corrections, load_glossary, resolve_api_key, save_correction
+from voice_dictation.config import DEFAULT_CONFIG_DIR, DEFAULT_STATE_DIR, add_glossary_term, load_config, load_corrections, load_glossary, resolve_api_key, save_correction, sync_defaults
 from voice_dictation.context import DictationContext, gather_context
 from voice_dictation.injector import copy_to_clipboard, inject_text, notify, play_cue
 from voice_dictation.learner import LearnSuggestions, analyze_history, apply_suggestions, read_history
@@ -21,7 +21,9 @@ def append_history(result: TranscriptResult, *, duration_sec: float | None = Non
     rec: dict[str, object] = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(), "provider": result.provider, "model": result.model,
         "elapsed_sec": round(result.elapsed_sec, 3), "audio_duration_sec": round(duration_sec, 2) if duration_sec is not None else None, "text": result.text,
-        **({"app_class": app_class} if app_class else {}), **({"window_title": window_title} if window_title else {}), **({"vision_used": True} if vision_used else {}),
+        **({"app_class": app_class} if app_class else {}), **({"window_title": window_title} if window_title else {}),
+        **({"vision_used": True} if vision_used else {}), **({"cleanup_used": True} if result.cleanup_used else {}),
+        **({"raw_text": result.raw_text} if result.raw_text and result.raw_text != result.text else {}),
     }
     with open(state_dir / "history.jsonl", "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -234,12 +236,23 @@ def cmd_learn(*, limit: int = 50, dry_run: bool = False, apply_all: bool = False
     return 0
 
 
+def cmd_sync_defaults(*, config_dir: Path = DEFAULT_CONFIG_DIR) -> int:
+    added_t, added_c = sync_defaults(config_dir=config_dir)
+    print(f"Synced defaults into {config_dir}: +{len(added_t)} glossary terms, +{len(added_c)} correction rules.")
+    if added_t:
+        print("  Terms      :", ", ".join(added_t))
+    if added_c:
+        print("  Corrections:", ", ".join(f"'{w}' -> '{r}'" for w, r in added_c))
+    return 0
+
+
 def cmd_doctor(*, config_dir: Path = DEFAULT_CONFIG_DIR, state_dir: Path = DEFAULT_STATE_DIR) -> int:
     cfg, glossary, corrs = load_config(config_dir=config_dir), load_glossary(config_dir=config_dir), load_corrections(config_dir=config_dir)
     ctx = gather_context(cfg, glossary, exclude_terms=corrs.keys(), include_window=True, state_dir=state_dir)
-    vcfg, lcfg = cfg.get("vision", {}), cfg["local_whisper"]
+    vcfg, ccfg, lcfg = cfg.get("vision", {}), cfg.get("cleanup", {}), cfg["local_whisper"]
     vstatus = f"READY ({vcfg.get('model', 'gemini-3.5-flash-lite')}, privacy guard ON)" if vcfg.get("enabled", True) else "OFF"
-    print(f"=== voice-dictate doctor ===\nConfig dir     : {config_dir}\nProvider chain : {cfg['provider_chain']}\nGlossary terms : {len(glossary)} static + {len(ctx.dynamic_terms)} dynamic ({ctx.elapsed_ms:.1f} ms)\nCorrections    : {len(corrs)} rules\nHistory log    : {len(read_history(state_dir=state_dir, limit=0))} entries\nContext aware  : {'ON' if cfg.get('context', {}).get('enabled', True) else 'OFF'}\nVision mode    : {vstatus}\n\n-- System binaries --")
+    cstatus = f"ON ({ccfg.get('model', 'gemini-3.5-flash-lite')}, min_words={ccfg.get('min_words', 8)})" if ccfg.get("enabled", True) else "OFF"
+    print(f"=== voice-dictate doctor ===\nConfig dir     : {config_dir}\nProvider chain : {cfg['provider_chain']}\nGlossary terms : {len(glossary)} static + {len(ctx.dynamic_terms)} dynamic ({ctx.elapsed_ms:.1f} ms)\nCorrections    : {len(corrs)} rules\nHistory log    : {len(read_history(state_dir=state_dir, limit=0))} entries\nContext aware  : {'ON' if cfg.get('context', {}).get('enabled', True) else 'OFF'}\nCleanup pass   : {cstatus}\nVision mode    : {vstatus}\n\n-- System binaries --")
     for b in ("ffmpeg", "pw-record", "arecord", "xclip", "xsel", "xdotool", "xprop", "notify-send", "paplay"):
         print(f"  {b:12s}: {f'OK ({p})' if (p := shutil.which(b)) else 'MISSING'}")
     print("\n-- Providers --")
@@ -265,6 +278,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_learn = sub.add_parser("learn", help="Learn new terms and safe corrections")
     p_learn.add_argument("-n", "--limit", type=int, default=50); p_learn.add_argument("--dry-run", action="store_true"); p_learn.add_argument("--apply", action="store_true")
     sub.add_parser("doctor", help="Check audio tools, X11, context, and providers")
+    sub.add_parser("sync-defaults", help="Merge built-in glossary and corrections without overwriting user entries")
     return parser
 
 
@@ -277,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
         "benchmark": lambda: cmd_benchmark(a.audio_file), "add": lambda: cmd_add(a.terms), "fix": lambda: cmd_fix(a.wrong, a.right),
         "context": lambda: cmd_context(refresh=a.refresh), "history": lambda: cmd_history(limit=a.limit),
         "learn": lambda: cmd_learn(limit=a.limit, dry_run=a.dry_run, apply_all=a.apply), "doctor": lambda: cmd_doctor(),
+        "sync-defaults": lambda: cmd_sync_defaults(),
     }
     return dispatch[a.command]() if a.command in dispatch else 1
 
