@@ -24,7 +24,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "cache_ttl_sec": 120, "max_dynamic_terms": 30,
         "workspace_roots": [str(Path.home() / p) for p in ("Projects", "hermes-default-workspace", "Forged Lavente/03_WIKI/projects")],
     },
-    "cleanup": {"enabled": True, "model": "gemini-3.5-flash-lite", "min_words": 8, "timeout_sec": 12},
+    "cleanup": {"enabled": True, "model": "gemini-3.5-flash-lite", "min_words": 24, "timeout_sec": 8},
     "vision": {"enabled": True, "model": "gemini-3.5-flash-lite", "max_width": 1024, "jpeg_quality": 6, "extra_sensitive_patterns": []},
 }
 
@@ -37,7 +37,7 @@ DEFAULT_GLOSSARY: list[str] = [
     "abel-TI23", "Maruwahal Hendrick", "HMW Stuff", "Lynk.id", "Biznet Gio", "sysctl", "README",
     "DDL", "DML", "tool calling", "model picker", "Naufal", "SCP", "STT", "auto-learn", "glosarium",
     "refusal", "auxiliary model", "Gateway Telegram", "Ibu Moneyta", "Antigravity CLI",
-    "Cloudflare", "Canva", "Nano Banana",
+    "Cloudflare", "Canva", "Nano Banana", "9router", "Google Flow", "CV HMW Stuff",
 ]
 
 DEFAULT_CORRECTIONS: dict[str, str] = {
@@ -51,6 +51,7 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "abelti23": "abel-TI23",
     "bagian redmi": "bagian README",
     "cv hmw staff": "CV HMW Stuff",
+    "cv hw staff": "CV HMW Stuff",
     "dengan novel": "dengan Naufal",
     "di novel": "di Naufal",
     "di redmi": "di README",
@@ -68,6 +69,7 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "groq atau wispr flow": "Granola atau Wispr Flow",
     "halo fred": "Halo, bre",
     "halo, fred": "Halo, bre",
+    "hw staff": "HMW Stuff",
     "ibu mona ita": "Ibu Moneyta",
     "ibu moneita": "Ibu Moneyta",
     "ibu moneta": "Ibu Moneyta",
@@ -87,6 +89,10 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "nano banana": "Nano Banana",
     "nano banananya": "Nano Banana-nya",
     "nicol": "Nicole",
+    "nighthawk router": "9router",
+    "nighthawk routernya": "9routernya",
+    "nine router": "9router",
+    "nine routernya": "9routernya",
     "nemotron transcribe": "Nemotron Transcribe",
     "noval": "Naufal",
     "nvganim": "NVIDIA NIM",

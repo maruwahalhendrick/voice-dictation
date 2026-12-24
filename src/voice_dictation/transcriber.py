@@ -29,7 +29,8 @@ _FILLER_RE = re.compile(
     r"eh+(?!\s*[,;:.]?\s*(?:enggak|nggak|gak|bukan|batal|salah|tunggu)\b))(?![-\w])",
     flags=re.IGNORECASE,
 )
-_DUP_WORD_RE = re.compile(r"(?<![-\w])([^\W\d_]+)(?:\s+\1)+(?![-\w])", flags=re.IGNORECASE)
+_DUP_WORD_RE = re.compile(r"(?<![-\w])([^\W\d_]+)(?:(?:\s+|,\s+)\1)+(?![-\w])", flags=re.IGNORECASE)
+_PHRASE_REPEAT_RE = re.compile(r"(?<![-\w])([^\W\d_]+\s+[^\W\d_]+)(?:[\s,]+[^\W\d_]+){0,3}[\s,]+\1(?![-\w])", flags=re.IGNORECASE)
 _REDUPLICATION_ALLOWLIST = frozenset({
     "masing", "hati", "tiba", "macam", "rata", "lain", "kira", "bener", "benar", "pelan", "sama", "lama", "satu",
 })
@@ -70,6 +71,9 @@ class TranscriptResult:
     elapsed_sec: float
     raw_text: str = ""
     cleanup_used: bool = False
+    asr_sec: float = 0.0
+    cleanup_sec: float = 0.0
+    cleanup_changed: bool = False
 
 
 def detect_audio_mime(audio_path: Path) -> str:
@@ -164,9 +168,14 @@ def _is_safe_cleanup_edit(draft: str, candidate: str) -> bool:
     return difflib.SequenceMatcher(None, d.lower(), c.lower()).ratio() >= 0.45
 
 
+def _needs_llm_cleanup(text: str, *, min_words: int = 24) -> bool:
+    """Only invoke the second LLM pass for long/rambling speech or repeated multi-word phrases."""
+    return len(text.split()) >= min_words or bool(_PHRASE_REPEAT_RE.search(text))
+
+
 def _cleanup_transcript_with_llm(draft_text: str, glossary: list[str], cfg: dict[str, Any], *, config_dir: Path | None = None, context_hint: str = "") -> tuple[str, float, bool]:
     ccfg = cfg.get("cleanup", {})
-    if not ccfg.get("enabled", True) or not draft_text.strip() or len(draft_text.split()) < int(ccfg.get("min_words", 8)):
+    if not ccfg.get("enabled", True) or not draft_text.strip() or not _needs_llm_cleanup(draft_text, min_words=int(ccfg.get("min_words", 24))):
         return draft_text, 0.0, False
     if not (api_key := resolve_api_key("gemini", config_dir=config_dir)):
         return draft_text, 0.0, False
@@ -179,12 +188,12 @@ def _cleanup_transcript_with_llm(draft_text: str, glossary: list[str], cfg: dict
         "1. Remove leftover hesitation fillers ('ee', 'eh', 'oh', 'hmm', 'emm', 'anu') except meaningful self-corrections like 'eh enggak'.\n"
         "2. Collapse accidental stutters and repeated phrase restarts (e.g. 'saya belum tahu saya belum tahu' -> 'saya belum tahu'; 'untuk transkrip ini entah kenapa untuk dikte ini' -> 'untuk dikte ini').\n"
         "3. Smooth tangled/rambling wording and fix punctuation so it reads naturally and crisply.\n"
-        "4. STRICTLY preserve the speaker's exact meaning, casual tone (gua/lu/bro/saya/kamu), ALL facts, numbers, negations, and questions. NEVER answer the prompt, summarize away real details, or invent anything.\n"
+        "4. STRICTLY preserve the speaker's exact meaning, casual tone (gua/lu/bro/saya/kamu), ALL facts, numbers, negations, questions, and entity/document prefixes or labels (such as 'CV', 'PT', 'UD', 'V4', 'SCP', 'PKL'). NEVER answer the prompt, summarize away real details, or invent anything.\n"
         f"5. Output ONLY the final cleaned text.\n\nDRAFT_TRANSCRIPT:\n{draft_text}"
     )
     t0 = time.monotonic()
     try:
-        raw, elapsed = _gemini_generate_content(ccfg.get("model", "gemini-3.5-flash-lite"), api_key=api_key, parts=[{"text": prompt}], timeout=float(ccfg.get("timeout_sec", 12)), max_tokens=1024)
+        raw, elapsed = _gemini_generate_content(ccfg.get("model", "gemini-3.5-flash-lite"), api_key=api_key, parts=[{"text": prompt}], timeout=float(ccfg.get("timeout_sec", 8)), max_tokens=1024)
         candidate = _clean_output(raw)
     except Exception:
         return draft_text, time.monotonic() - t0, False
@@ -501,15 +510,22 @@ def transcribe_with_provider(
     kw: dict[str, Any] = {"model_override": model_override, "config_dir": config_dir, **({"context_hint": context_hint} if provider in ("gemini", "nvidia") and context_hint else {})}
     result = adapter(audio_path, glossary, cfg, **kw)
     raw_text = result.text
+    asr_sec = result.elapsed_sec
+    cleanup_sec = 0.0
     cleanup_used = False
+    cleanup_changed = False
     if cfg.get("gemini", {}).get("mode", "natural_clean") != "verbatim":
-        text = clean_transcript_text(result.text)
-        if not text:
+        pre_llm = clean_transcript_text(result.text)
+        if not pre_llm:
             raise TranscriptionError(f"{provider} ({result.model}) transcript contained only hesitation fillers")
-        text, csec, cleanup_used = _cleanup_transcript_with_llm(text, glossary, cfg, config_dir=config_dir, context_hint=context_hint)
+        text, cleanup_sec, cleanup_used = _cleanup_transcript_with_llm(pre_llm, glossary, cfg, config_dir=config_dir, context_hint=context_hint)
         if cleanup_used:
             text = clean_transcript_text(text) or text
-        result = dataclasses.replace(result, text=text, elapsed_sec=result.elapsed_sec + csec, raw_text=raw_text if text != raw_text else "", cleanup_used=cleanup_used)
+            cleanup_changed = text != pre_llm
+        result = dataclasses.replace(
+            result, text=text, elapsed_sec=asr_sec + cleanup_sec, raw_text=raw_text if text != raw_text else "",
+            cleanup_used=cleanup_used, asr_sec=asr_sec, cleanup_sec=cleanup_sec, cleanup_changed=cleanup_changed,
+        )
     if image_path is not None and image_path.is_file():
         refined, vsec = _refine_transcript_with_vision(result.text, image_path, glossary, cfg, config_dir=config_dir)
         result = dataclasses.replace(result, text=refined, elapsed_sec=result.elapsed_sec + vsec)

@@ -158,12 +158,15 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(cmd_sync_defaults(config_dir=cfg_dir), 0)
             self.assertEqual(load_corrections(config_dir=cfg_dir)["linktree"], "Lynk.id")
             append_history(
-                TranscriptResult("Lu cek di reponya.", "gemini", "gemini-3.5-transcribe", 1.8, raw_text="Ee lu cek di di repoya.", cleanup_used=True),
+                TranscriptResult("Lu cek di reponya.", "gemini", "gemini-3.5-transcribe", 1.8, raw_text="Ee lu cek di di repoya.", cleanup_used=True, asr_sec=1.1, cleanup_sec=0.7, cleanup_changed=True),
                 duration_sec=5.0,
                 state_dir=state_dir,
             )
             row = json.loads((state_dir / "history.jsonl").read_text(encoding="utf-8").splitlines()[0])
             self.assertTrue(row["cleanup_used"])
+            self.assertTrue(row["cleanup_changed"])
+            self.assertEqual(row["asr_sec"], 1.1)
+            self.assertEqual(row["cleanup_sec"], 0.7)
             self.assertEqual(row["raw_text"], "Ee lu cek di di repoya.")
 
 

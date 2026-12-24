@@ -23,6 +23,9 @@ def append_history(result: TranscriptResult, *, duration_sec: float | None = Non
         "elapsed_sec": round(result.elapsed_sec, 3), "audio_duration_sec": round(duration_sec, 2) if duration_sec is not None else None, "text": result.text,
         **({"app_class": app_class} if app_class else {}), **({"window_title": window_title} if window_title else {}),
         **({"vision_used": True} if vision_used else {}), **({"cleanup_used": True} if result.cleanup_used else {}),
+        **({"cleanup_changed": result.cleanup_changed} if result.cleanup_used else {}),
+        **({"asr_sec": round(result.asr_sec, 3)} if result.asr_sec > 0 else {}),
+        **({"cleanup_sec": round(result.cleanup_sec, 3)} if result.cleanup_sec > 0 else {}),
         **({"raw_text": result.raw_text} if result.raw_text and result.raw_text != result.text else {}),
     }
     with open(state_dir / "history.jsonl", "a", encoding="utf-8") as fh:
@@ -251,7 +254,7 @@ def cmd_doctor(*, config_dir: Path = DEFAULT_CONFIG_DIR, state_dir: Path = DEFAU
     ctx = gather_context(cfg, glossary, exclude_terms=corrs.keys(), include_window=True, state_dir=state_dir)
     vcfg, ccfg, lcfg = cfg.get("vision", {}), cfg.get("cleanup", {}), cfg["local_whisper"]
     vstatus = f"READY ({vcfg.get('model', 'gemini-3.5-flash-lite')}, privacy guard ON)" if vcfg.get("enabled", True) else "OFF"
-    cstatus = f"ON ({ccfg.get('model', 'gemini-3.5-flash-lite')}, min_words={ccfg.get('min_words', 8)})" if ccfg.get("enabled", True) else "OFF"
+    cstatus = f"ON ({ccfg.get('model', 'gemini-3.5-flash-lite')}, min_words={ccfg.get('min_words', 24)})" if ccfg.get("enabled", True) else "OFF"
     print(f"=== voice-dictate doctor ===\nConfig dir     : {config_dir}\nProvider chain : {cfg['provider_chain']}\nGlossary terms : {len(glossary)} static + {len(ctx.dynamic_terms)} dynamic ({ctx.elapsed_ms:.1f} ms)\nCorrections    : {len(corrs)} rules\nHistory log    : {len(read_history(state_dir=state_dir, limit=0))} entries\nContext aware  : {'ON' if cfg.get('context', {}).get('enabled', True) else 'OFF'}\nCleanup pass   : {cstatus}\nVision mode    : {vstatus}\n\n-- System binaries --")
     for b in ("ffmpeg", "pw-record", "arecord", "xclip", "xsel", "xdotool", "xprop", "notify-send", "paplay"):
         print(f"  {b:12s}: {f'OK ({p})' if (p := shutil.which(b)) else 'MISSING'}")

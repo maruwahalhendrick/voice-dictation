@@ -151,6 +151,13 @@ class TestConfig(unittest.TestCase):
                 ),
                 "Tanya Ibu Moneyta, Ibu Moneyta, dan Ibu Moneyta soal Antigravity CLI, Antigravity, serta Nano Banana-nya.",
             )
+            self.assertEqual(
+                apply_corrections(
+                    "Nyalain Nighthawk router dan cek Nine Router untuk laporan CV HW Staff.",
+                    DEFAULT_CORRECTIONS,
+                ),
+                "Nyalain 9router dan cek 9router untuk laporan CV HMW Stuff.",
+            )
 
 
 if __name__ == "__main__":

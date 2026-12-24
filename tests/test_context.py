@@ -115,20 +115,20 @@ class TestContext(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             ws = root / "ws"
-            (ws / "neural-kats-generate-hero-recap").mkdir(parents=True)
+            (ws / "neural-kats-generate-hero-recap-cuman-hmw-stuff").mkdir(parents=True)
             cfg = {
                 **DEFAULT_CONFIG,
                 "context": {**DEFAULT_CONFIG["context"], "workspace_roots": [str(ws)], "cache_ttl_sec": 0},
             }
             ctx = gather_context(
                 cfg,
-                static_glossary=["NeuralKats", "LifeOS"],
+                static_glossary=["NeuralKats", "LifeOS", "HMW Stuff"],
                 include_window=False,
                 state_dir=root / "state",
                 agy_brain_dir=root / "no-agy",
                 hermes_db=root / "no.db",
             )
-            for noisy in ("Neural", "Kats", "Generate", "Hero", "Recap"):
+            for noisy in ("Neural", "Kats", "Generate", "Hero", "Recap", "Cuman", "HMW", "Stuff"):
                 self.assertNotIn(noisy, ctx.dynamic_terms)
 
 

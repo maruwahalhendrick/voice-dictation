@@ -287,6 +287,7 @@ class TestTranscriber(unittest.TestCase):
         self.assertEqual(clean_transcript_text("Config. Hmm. Cron token wise."), "Config. Cron token wise.")
         self.assertEqual(clean_transcript_text("Config. Hmm. Cron token wise. Tunggu..."), "Config. Cron token wise. Tunggu...")
         self.assertEqual(clean_transcript_text("Oh, by the way, lebih lebih lebih sederhana."), "By the way, lebih sederhana.")
+        self.assertEqual(clean_transcript_text("Lalu Canva, Canva cuma tempat taruh gambar."), "Lalu Canva cuma tempat taruh gambar.")
         self.assertEqual(clean_transcript_text("Langsung langsung cek konteksnya konteksnya."), "Langsung cek konteksnya.")
         self.assertEqual(clean_transcript_text("Eh, enggak jadi, itu fitur-fitur bener-bener bagus."), "Eh, enggak jadi, itu fitur-fitur bener-bener bagus.")
         self.assertEqual(clean_transcript_text("Tes satu satu dan pakai em dash 10 mm."), "Tes satu satu dan pakai em dash 10 mm.")
@@ -329,7 +330,21 @@ class TestTranscriber(unittest.TestCase):
         self.assertIn("saya belum tahu saya belum tahu", res.raw_text)
         self.assertEqual(len(calls), 2)
 
+        # Short clean sentence (<24 words, no phrase repeat) skips LLM cleanup pass completely
+        with patch("httpx.post", return_value=_mock_response(200, {"outputs": [{"type": "text", "text": "Bro, cek yang ada di Nine Router sekarang juga ya."}]})) as mshort, patch(
+            "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+        ):
+            res_s = transcribe_audio(
+                self.audio, self.glossary, self.cfg, provider_override="gemini",
+                corrections={"nine router": "9router"},
+            )
+        self.assertFalse(res_s.cleanup_used)
+        self.assertEqual(mshort.call_count, 1)
+        self.assertEqual(res_s.text, "Bro, cek yang ada di 9router sekarang juga ya.")
+
         # Negation flip must be rejected by safety guard
+        flip_cfg = copy.deepcopy(self.cfg)
+        flip_cfg["cleanup"]["min_words"] = 8
         def fake_flip(url, *, headers=None, json=None, **kw):
             if "interactions" in url:
                 return _mock_response(200, {"outputs": [{"type": "text", "text": "Jangan eksekusi dulu untuk perubahan database di repo ini ya."}]})
@@ -338,7 +353,7 @@ class TestTranscriber(unittest.TestCase):
         with patch("httpx.post", side_effect=fake_flip), patch(
             "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
         ):
-            res2 = transcribe_audio(self.audio, self.glossary, self.cfg, provider_override="gemini")
+            res2 = transcribe_audio(self.audio, self.glossary, flip_cfg, provider_override="gemini")
         self.assertFalse(res2.cleanup_used)
         self.assertIn("Jangan eksekusi", res2.text)
 
