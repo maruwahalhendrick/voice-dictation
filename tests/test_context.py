@@ -115,7 +115,7 @@ class TestContext(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             ws = root / "ws"
-            (ws / "neural-kats-generate-hero-recap-cuman-hmw-stuff").mkdir(parents=True)
+            (ws / "neural-kats-generate-hero-recap-cuman-hmw-stuff-desember-seingat-lalu").mkdir(parents=True)
             cfg = {
                 **DEFAULT_CONFIG,
                 "context": {**DEFAULT_CONFIG["context"], "workspace_roots": [str(ws)], "cache_ttl_sec": 0},
@@ -128,8 +128,17 @@ class TestContext(unittest.TestCase):
                 agy_brain_dir=root / "no-agy",
                 hermes_db=root / "no.db",
             )
-            for noisy in ("Neural", "Kats", "Generate", "Hero", "Recap", "Cuman", "HMW", "Stuff"):
+            for noisy in ("Neural", "Kats", "Generate", "Hero", "Recap", "Cuman", "HMW", "Stuff", "Desember", "Seingat", "Lalu"):
                 self.assertNotIn(noisy, ctx.dynamic_terms)
+
+    def test_extract_proper_nouns_skips_singleton_sentence_starters(self):
+        text = "Walaupun dipakai gua bingung. Gimana menurut lu? Lagi ngerjain Katsyaa di PKL."
+        self.assertEqual(extract_proper_nouns_from_text(text, min_count=1), ["Katsyaa", "PKL"])
+        # Repeated sentence-start proper noun IS preserved
+        self.assertEqual(
+            extract_proper_nouns_from_text("Katsyaa ringan. Katsyaa halus.", min_count=1),
+            ["Katsyaa"],
+        )
 
 
 if __name__ == "__main__":

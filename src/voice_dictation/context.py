@@ -16,7 +16,8 @@ _STOPWORDS: frozenset[str] = frozenset((
     "app apps archive assets audit audits avatar backup base benchmark bin build cache check clean cleanup cli client code config core cron data debug default demo deploy desktop dev dictation dir doc docs document download downloads draft driven edge edit editor engine env error etc example experiment experiments export exports file files final fix folder frame frontend backend full general gif git google chrome brave firefox gnome terminal server bash zsh home html http https image images index info init input install inventory journal json key keys last legacy lib linux list live local log logs main master media meme mint misc mode model models module mozilla name new next node note notes old open opt osint out output outputs overlay package page part path pdf pixel plan plans plugin private prod profile project projects prompt prompts public puppet python readme release repair repo report reports research result results review root run runtime sample scam scene script scripts search secret secrets service session sessions setting settings setup share shell short shorts site skill skills source sources spec specs src start state status step steps storage studio style summary sync system tab task tasks temp template test tests text theme tmp todo tool tools tracer transcript trial type types untitled update user users usr util utils var version video view visual voice vscode web wiki window work workflow workspace yaml yml "
     "about after all also and any are ask assistant back been before being best both but can change changes chat close come command complete context continue copy could create current date day days delete detail details diff does done down each else end even every find first for from get give good great group guide had has have help here high how into issue issues item items just keep know large later less let like line lines load long look made make many may message messages might more most move much must need needs never nice none not now number off once one only option order other our over own pass paste please point post print problem process push put query quick read ready real recent record remove reply request reset response retry return right rule rules safe same save screen see select send set should show side simple since size skip small some soon sort sound space split still stop store string sure switch take target than thanks that the their them then there these they thing think this those through time title today token top total track trigger true false try turn two under unit until use used using value very wait want warning was watch way week well were what when where which while who why will with without word words working would write wrong yes yet you your zero "
     "monday tuesday wednesday thursday friday saturday sunday jan feb mar apr may jun jul aug sep oct nov dec january february march april june july august september october november december "
-    "animation bot compare forensic generate gratitude hero injection pengujian recap scoring weekly cuman "
+    "senin selasa rabu kamis jumat sabtu minggu januari februari maret april mei juni juli agustus september oktober november desember "
+    "animation bot compare forensic generate gratitude hero injection pengujian recap scoring weekly cuman lalu seingat entar sisanya intinya makanya soalnya pokoknya "
     "ada adalah agak agar aja akan aku ambil antara apa apakah atau awal bagian bagus bahwa baik bakal banyak baru bawah bebas beberapa begini begitu belum benar berarti berhasil berikut berisi besar biar biasa bikin bilang bisa boleh bro buat buka bukan butuh cara cari cek coba cocok cukup cuma dah dalam dan dapat dari daripada deh dekat dengan depan dia diatas dibawah dibuat dulu emang enak entah gak ganti gas gini gitu gua gue gw habis hanya hapus hari harian harus hasil ini ingin isi itu jadi jalan jangan jauh jelas juga kalau kali kalo kami kamu kan karena kata kayak keadaan kecil keluar kemarin kenapa kerja kerjaan keseluruhan ketika khusus kita kok komputer konteks kurang lagi lain langsung lanjut latar layar lebih lewat lihat lu lumayan macam maka makin malah mana mantap mari masalah masih masuk mau memang menjadi menurut mereka mesin misal misalnya mungkin nah nama nanti nggak nya oke oleh orang pada padahal pakai pake paket paling panjang pas pasang pasti pelajari penting perlu pertama punya ringan saat saja salah sama sampai sangat satu saya seakan sebab sebagai sebelum sebenarnya secara sedang sedikit sekarang sekali selain selalu selesai semalam semua sendiri seperti sering sesi sesuai setelah setiap siap sih simpan sini sisi soal suara suatu sudah supaya tadi tahu tambah tanpa tapi tau tekan tentang terakhir terbaik terbaru terjadi terlalu termasuk ternyata terus tetap tetapi tiap tidak tinggal tolong topik tulis ubah udah udh ulang untuk waktu yang marwhal e430 ubuntu debian"
 ).split())
 
@@ -41,6 +42,7 @@ class DictationContext:
     cwd_name: str = ""
     dynamic_terms: list[str] = dataclasses.field(default_factory=list)
     elapsed_ms: float = 0.0
+    window_terms: list[str] = dataclasses.field(default_factory=list)
 
     def prompt_hint(self) -> str:
         return " | ".join(p for p in (
@@ -76,14 +78,25 @@ def extract_proper_nouns_from_text(text: str, *, min_count: int = 1) -> list[str
     safe = _SECRET_PREFIX_RE.sub(" ", _URL_QUERY_RE.sub(" ", _URL_USERINFO_RE.sub(r"\1", text)))
     counts: collections.Counter[str] = collections.Counter()
     canonical: dict[str, str] = {}
-    for cand in _NOUN_RE.findall(safe):
+    non_start_or_special: set[str] = set()
+    for m in _NOUN_RE.finditer(safe):
+        cand = m.group(0)
         if not _is_valid_term(cand):
             continue
         key = cand.lower()
         counts[key] += 1
         if key not in canonical or (any(c.isupper() for c in cand[1:]) and not any(c.isupper() for c in canonical[key][1:])):
             canonical[key] = cand
-    return [canonical[k] for k, cnt in counts.most_common() if cnt >= min_count]
+        prefix = safe[: m.start()].rstrip()
+        is_sent_start = not prefix or prefix[-1] in ".!?\n"
+        is_title_only = cand[0].isupper() and cand[1:].islower()
+        if not is_sent_start or not is_title_only:
+            non_start_or_special.add(key)
+    return [
+        canonical[k]
+        for k, cnt in counts.most_common()
+        if cnt >= min_count and (cnt >= 2 or k in non_start_or_special)
+    ]
 
 
 def parse_xprop_window_info(xprop_output: str) -> tuple[list[str], str, int | None]:
@@ -282,5 +295,6 @@ def gather_context(
             parts = [p for p in re.findall(r"[A-Z][a-z]+", t) if len(p) >= 4]
             if len(parts) >= 2:
                 static_low.update(p.lower() for p in parts)
-    dynamic = _dedupe_terms([*win_terms, *ambient], exclude_lower=static_low, limit=int(ccfg.get("max_dynamic_terms", 30)))
-    return DictationContext(title, app_class, cwd_name, dynamic, round((time.monotonic() - t0) * 1000.0, 2))
+    dynamic = _dedupe_terms([*win_terms, *ambient], exclude_lower=static_low, limit=int(ccfg.get("max_dynamic_terms", 12)))
+    clean_win = _dedupe_terms(win_terms, exclude_lower={t.strip().lower() for t in exclude_terms if t.strip()})
+    return DictationContext(title, app_class, cwd_name, dynamic, round((time.monotonic() - t0) * 1000.0, 2), window_terms=clean_win)

@@ -169,6 +169,21 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(row["cleanup_sec"], 0.7)
             self.assertEqual(row["raw_text"], "Ee lu cek di di repoya.")
 
+    def test_prepare_vocabulary_caps_prompt_terms_and_prioritizes_window(self):
+        from voice_dictation.cli import _prepare_vocabulary
+        from voice_dictation.config import DEFAULT_CONFIG
+        from voice_dictation.context import DictationContext
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp) / "cfg"
+            state_dir = Path(tmp) / "state"
+            fake_ctx = DictationContext("HMW", "Gnome-terminal", "hmw-stuff", ["HMW", "Stuff"], 1.0, window_terms=["CustomWinTerm"])
+            with patch("voice_dictation.cli.gather_context", return_value=fake_ctx):
+                terms, _, _, _ = _prepare_vocabulary(DEFAULT_CONFIG, config_dir=cfg_dir, state_dir=state_dir, include_window=True)
+            self.assertLessEqual(len(terms), DEFAULT_CONFIG["context"]["max_prompt_terms"])
+            self.assertEqual(terms[0], "CustomWinTerm")
+            self.assertIn("Maruwahal Hendrick", terms)
+
 
 if __name__ == "__main__":
     unittest.main()

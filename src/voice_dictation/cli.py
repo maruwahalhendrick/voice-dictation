@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import argparse, json, shutil, sys
+import argparse, json, shutil, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from voice_dictation.config import DEFAULT_CONFIG_DIR, DEFAULT_STATE_DIR, add_glossary_term, load_config, load_corrections, load_glossary, resolve_api_key, save_correction, sync_defaults
+from voice_dictation.config import CORE_GLOSSARY, DEFAULT_CONFIG_DIR, DEFAULT_STATE_DIR, add_glossary_term, load_config, load_corrections, load_glossary, resolve_api_key, save_correction, sync_defaults
 from voice_dictation.context import DictationContext, gather_context
 from voice_dictation.injector import copy_to_clipboard, inject_text, notify, play_cue
 from voice_dictation.learner import LearnSuggestions, analyze_history, apply_suggestions, read_history
 from voice_dictation.recorder import DEFAULT_LAST_AUDIO_PATH, RecorderError, RecordingTooShortError, is_recording, read_state, start_recording, stop_recording, toggle_lock
-from voice_dictation.transcriber import TranscriptResult, TranscriptionError, transcribe_audio, transcribe_with_provider
+from voice_dictation.transcriber import TranscriptResult, TranscriptionError, read_model_cooldowns, transcribe_audio, transcribe_with_provider
 from voice_dictation.vision import DEFAULT_SENSITIVE_PATTERNS, VisionCaptureResult, capture_active_window_jpeg
 
 
@@ -26,6 +26,7 @@ def append_history(result: TranscriptResult, *, duration_sec: float | None = Non
         **({"cleanup_changed": result.cleanup_changed} if result.cleanup_used else {}),
         **({"asr_sec": round(result.asr_sec, 3)} if result.asr_sec > 0 else {}),
         **({"cleanup_sec": round(result.cleanup_sec, 3)} if result.cleanup_sec > 0 else {}),
+        **({"fallback_reason": result.fallback_reason} if result.fallback_reason else {}),
         **({"raw_text": result.raw_text} if result.raw_text and result.raw_text != result.text else {}),
     }
     with open(state_dir / "history.jsonl", "a", encoding="utf-8") as fh:
@@ -53,10 +54,28 @@ def _deliver_result(result: TranscriptResult, cfg: dict[str, Any], duration_sec:
         notify(f"Dictation siap ({tag}{result.elapsed_sec:.1f}s · {result.provider})", "Disalin ke clipboard (tekan Ctrl+V)" if copy_to_clipboard(result.text) else preview, enabled=n_on)
 
 
+def _select_prompt_terms(static_glossary: list[str], ctx: DictationContext, *, max_terms: int = 28) -> list[str]:
+    """Keep ASR prompt compact and high-signal: active window -> core glossary -> ambient -> remaining static."""
+    if max_terms <= 0:
+        return []
+    static_map = {t.lower(): t for t in static_glossary}
+    core = [static_map.get(t.lower(), t) for t in CORE_GLOSSARY if t.lower() in static_map]
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw in (*ctx.window_terms, *core, *ctx.dynamic_terms, *static_glossary):
+        if (t := raw.strip()) and (k := t.lower()) not in seen:
+            seen.add(k)
+            out.append(t)
+            if len(out) >= max_terms:
+                break
+    return out
+
+
 def _prepare_vocabulary(cfg: dict[str, Any], *, config_dir: Path, state_dir: Path, include_window: bool) -> tuple[list[str], str, dict[str, str], DictationContext]:
     glossary, corrs = load_glossary(config_dir=config_dir), load_corrections(config_dir=config_dir)
     ctx = gather_context(cfg, glossary, exclude_terms=corrs.keys(), include_window=include_window, state_dir=state_dir)
-    return [*glossary, *ctx.dynamic_terms], ctx.prompt_hint(), corrs, ctx
+    max_terms = int(cfg.get("context", {}).get("max_prompt_terms", 28))
+    return _select_prompt_terms(glossary, ctx, max_terms=max_terms), ctx.prompt_hint(), corrs, ctx
 
 
 def _run_transcription(audio_path: Path, cfg: dict[str, Any], *, config_dir: Path, state_dir: Path, include_window: bool, vision: bool, provider: str | None = None, model: str | None = None, on_vision_ready: Any = None) -> tuple[TranscriptResult, DictationContext, VisionCaptureResult]:
@@ -65,7 +84,7 @@ def _run_transcription(audio_path: Path, cfg: dict[str, Any], *, config_dir: Pat
     if on_vision_ready:
         on_vision_ready(vcap)
     try:
-        res = transcribe_audio(audio_path, glossary, cfg, provider_override=provider, model_override=model, config_dir=config_dir, context_hint=hint, corrections=corrs, image_path=vcap.image_path)
+        res = transcribe_audio(audio_path, glossary, cfg, provider_override=provider, model_override=model, config_dir=config_dir, context_hint=hint, corrections=corrs, image_path=vcap.image_path, state_dir=state_dir)
     finally:
         vcap.cleanup()
     return res, ctx, vcap
@@ -254,8 +273,11 @@ def cmd_doctor(*, config_dir: Path = DEFAULT_CONFIG_DIR, state_dir: Path = DEFAU
     ctx = gather_context(cfg, glossary, exclude_terms=corrs.keys(), include_window=True, state_dir=state_dir)
     vcfg, ccfg, lcfg = cfg.get("vision", {}), cfg.get("cleanup", {}), cfg["local_whisper"]
     vstatus = f"READY ({vcfg.get('model', 'gemini-3.5-flash-lite')}, privacy guard ON)" if vcfg.get("enabled", True) else "OFF"
-    cstatus = f"ON ({ccfg.get('model', 'gemini-3.5-flash-lite')}, min_words={ccfg.get('min_words', 24)})" if ccfg.get("enabled", True) else "OFF"
-    print(f"=== voice-dictate doctor ===\nConfig dir     : {config_dir}\nProvider chain : {cfg['provider_chain']}\nGlossary terms : {len(glossary)} static + {len(ctx.dynamic_terms)} dynamic ({ctx.elapsed_ms:.1f} ms)\nCorrections    : {len(corrs)} rules\nHistory log    : {len(read_history(state_dir=state_dir, limit=0))} entries\nContext aware  : {'ON' if cfg.get('context', {}).get('enabled', True) else 'OFF'}\nCleanup pass   : {cstatus}\nVision mode    : {vstatus}\n\n-- System binaries --")
+    cstatus = f"ON ({ccfg.get('model', 'gemini-3.5-flash-lite')}, min_words={ccfg.get('min_words', 24)})" if ccfg.get("enabled", False) else "OFF"
+    cds = read_model_cooldowns(state_dir)
+    now = time.time()
+    cd_line = "\nModel cooldown : " + ", ".join(f"{k} ({int(v - now)}s)" for k, v in cds.items()) if cds else ""
+    print(f"=== voice-dictate doctor ===\nConfig dir     : {config_dir}\nProvider chain : {cfg['provider_chain']}\nGlossary terms : {len(glossary)} static + {len(ctx.dynamic_terms)} dynamic ({ctx.elapsed_ms:.1f} ms)\nCorrections    : {len(corrs)} rules\nHistory log    : {len(read_history(state_dir=state_dir, limit=0))} entries\nContext aware  : {'ON' if cfg.get('context', {}).get('enabled', True) else 'OFF'}\nCleanup pass   : {cstatus}\nVision mode    : {vstatus}{cd_line}\n\n-- System binaries --")
     for b in ("ffmpeg", "pw-record", "arecord", "xclip", "xsel", "xdotool", "xprop", "notify-send", "paplay"):
         print(f"  {b:12s}: {f'OK ({p})' if (p := shutil.which(b)) else 'MISSING'}")
     print("\n-- Providers --")

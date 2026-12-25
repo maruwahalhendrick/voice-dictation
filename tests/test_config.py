@@ -158,6 +158,35 @@ class TestConfig(unittest.TestCase):
                 ),
                 "Nyalain 9router dan cek 9router untuk laporan CV HMW Stuff.",
             )
+            self.assertEqual(
+                apply_corrections(
+                    "Cariin logo HMW Staff dan bikin greeting cards untuk PSL.",
+                    DEFAULT_CORRECTIONS,
+                ),
+                "Cariin logo HMW Stuff dan bikin greeting cards untuk BSL.",
+            )
+            self.assertEqual(
+                apply_corrections(
+                    "Smart inges pakai P harness dengan Nvidia PL dan model 3,5 PL.",
+                    DEFAULT_CORRECTIONS,
+                ),
+                "smart ingest pakai Pi harness dengan NVIDIA Nemotron 3.5 Super VL dan model 3.5 Super VL.",
+            )
+            self.assertEqual(
+                apply_corrections(
+                    "Publish ke Marwah Hall Hendryk dari Mah Hall, taruh trafik email di folder Mac Down, CV HMW.stuff dan CVhmw.stuff, ngikutin novel, cek pemakaian traktir.",
+                    DEFAULT_CORRECTIONS,
+                ),
+                "Publish ke Maruwahal Hendrick dari Maruwahal, taruh draft email di folder Markdown, CV HMW Stuff dan CV HMW Stuff, ngikutin Naufal, cek pemakaian terakhir.",
+            )
+            self.assertEqual(
+                apply_corrections(
+                    "Pro tolong buat in key ar-nya buat Smart Ingges.",
+                    DEFAULT_CORRECTIONS,
+                ),
+                "Bro, tolong buatin QR-nya buat smart ingest.",
+            )
+            self.assertFalse(load_config(config_dir=cfg_dir)["cleanup"]["enabled"])
 
 
 if __name__ == "__main__":

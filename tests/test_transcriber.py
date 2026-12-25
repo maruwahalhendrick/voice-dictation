@@ -282,6 +282,44 @@ class TestTranscriber(unittest.TestCase):
         self.assertTrue(any("interactions" in u for u in urls))
         self.assertTrue(any("gemini-3.5-flash-lite:generateContent" in u for u in urls))
 
+    def test_gemini_fallback_sets_cooldown_and_skips_dead_primary(self):
+        calls = []
+
+        def fake_post(url, *, headers=None, json=None, **kw):
+            calls.append(url)
+            if "interactions" in url:
+                return _mock_response(503, {"error": "unavailable"})
+            return _mock_response(200, {"candidates": [{"content": {"parts": [{"text": "Fallback ok."}]}}]})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            with patch("httpx.post", side_effect=fake_post), patch(
+                "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+            ), patch("time.sleep"):
+                r1 = transcribe_audio(self.audio, self.glossary, self.cfg, state_dir=state_dir)
+                self.assertIn("HTTP 503", r1.fallback_reason)
+                calls.clear()
+                r2 = transcribe_audio(self.audio, self.glossary, self.cfg, state_dir=state_dir)
+                self.assertEqual(r2.fallback_reason, "gemini-3.5-transcribe cooldown")
+                self.assertEqual(len(calls), 1)
+                self.assertIn("gemini-3.5-flash-lite:generateContent", calls[0])
+
+            # HTTP 429 gets the longer 20-minute cooldown
+            rl_dir = Path(tmp) / "rl"
+            def fake_429(url, *, headers=None, json=None, **kw):
+                if "interactions" in url:
+                    return _mock_response(429, {"error": "rate limit"})
+                return _mock_response(200, {"candidates": [{"content": {"parts": [{"text": "Fallback 429 ok."}]}}]})
+
+            import time as _t
+            with patch("httpx.post", side_effect=fake_429), patch(
+                "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+            ), patch("time.sleep"):
+                r3 = transcribe_audio(self.audio, self.glossary, self.cfg, state_dir=rl_dir)
+                self.assertIn("HTTP 429", r3.fallback_reason)
+                from voice_dictation.transcriber import read_model_cooldowns
+                self.assertGreater(read_model_cooldowns(rl_dir)["gemini-3.5-transcribe"] - _t.time(), 1000)
+
     def test_clean_transcript_text_strips_fillers_stutters_and_preserves_reduplications(self):
         self.assertEqual(clean_transcript_text("Oke, Bro. eh, ceritanya gua cek ee di di katalog."), "Oke, Bro. Ceritanya gua cek di katalog.")
         self.assertEqual(clean_transcript_text("Config. Hmm. Cron token wise."), "Config. Cron token wise.")
@@ -294,6 +332,10 @@ class TestTranscriber(unittest.TestCase):
         self.assertEqual(clean_transcript_text("Pindahin ee ke .env aja."), "Pindahin ke .env aja.")
         self.assertEqual(clean_transcript_text("Oke. Ee halo. npm run dev."), "Oke. Halo. npm run dev.")
         self.assertEqual(clean_transcript_text("di ee di katalog"), "di katalog")
+        self.assertEqual(clean_transcript_text("benar-benar benar-benar kayak ngejiplak"), "benar-benar kayak ngejiplak")
+        self.assertEqual(clean_transcript_text("enggak sesuai ee enggak sesuai"), "enggak sesuai")
+        self.assertEqual(clean_transcript_text("gua enggak ada gua enggak ada gua enggak ada"), "gua enggak ada")
+        self.assertEqual(clean_transcript_text("E, untuk draft email-nya lebih eh, nyaman."), "Untuk draft email-nya lebih nyaman.")
         self.assertEqual(clean_transcript_text("Ee, hmm, oh."), "")
         once = clean_transcript_text("Ee lu cek di di eh reponya ya, hmm. Oh, oke.")
         self.assertEqual(clean_transcript_text(once), once)
@@ -304,38 +346,68 @@ class TestTranscriber(unittest.TestCase):
         self.assertTrue(is_whisper_hallucination("halo, halo, halo!"))
         self.assertFalse(is_whisper_hallucination("Hai bro, cek repo ini."))
 
-    def test_build_prompt_mentions_ee_oh_hmm_and_stutters(self):
+    def test_build_prompt_is_faithful_low_loss_without_remove_bias(self):
         p = build_prompt(["Lynk.id", "Freebuff"], mode="natural_clean")
-        for tok in ("'ee'", "'eh'", "'oh'", "'hmm'", "stutters", "Lynk.id"):
+        for tok in ("ALL spoken words", "Do NOT omit", "Lynk.id", "Freebuff", "ONLY"):
             self.assertIn(tok, p)
+        self.assertNotIn("strictly REMOVE", p)
+        self.assertNotIn("Ee lu cek", p)
 
     def test_llm_cleanup_pass_polishes_rambling_and_blocks_unsafe_edits(self):
         calls = []
 
+        # Default cleanup is OFF -> never runs 2nd LLM call even on repeated/long input
+        with patch("httpx.post", return_value=_mock_response(200, {"outputs": [{"type": "text", "text": "Oke saya belum tahu saya belum tahu apakah linktree ini jalan atau enggak ya."}]})) as moff, patch(
+            "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+        ):
+            res_off = transcribe_audio(
+                self.audio, self.glossary, self.cfg, provider_override="gemini",
+                corrections={"linktree": "Lynk.id"},
+            )
+        self.assertFalse(res_off.cleanup_used)
+        self.assertEqual(moff.call_count, 1)
+
+        clean_cfg = copy.deepcopy(self.cfg)
+        clean_cfg["cleanup"]["enabled"] = True
+
         def fake_clean(url, *, headers=None, json=None, **kw):
-            calls.append(url)
+            calls.append((url, json))
             if "interactions" in url:
-                return _mock_response(200, {"outputs": [{"type": "text", "text": "Oke saya belum tahu saya belum tahu apakah linktree ini jalan atau enggak ya."}]})
-            return _mock_response(200, {"candidates": [{"content": {"parts": [{"text": "Oke, saya belum tahu apakah linktree ini jalan atau enggak."}]}}]})
+                return _mock_response(200, {"outputs": [{"type": "text", "text": "Oke untuk transkrip ini entah kenapa untuk dikte ini entah kenapa apakah linktree ini jalan."}]})
+            return _mock_response(200, {"candidates": [{"content": {"parts": [{"text": "Oke untuk dikte ini entah kenapa apakah linktree ini jalan."}]}}]})
 
         with patch("httpx.post", side_effect=fake_clean), patch(
             "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
         ):
             res = transcribe_audio(
-                self.audio, self.glossary, self.cfg, provider_override="gemini",
+                self.audio, self.glossary, clean_cfg, provider_override="gemini",
                 corrections={"linktree": "Lynk.id"},
             )
         self.assertTrue(res.cleanup_used)
-        self.assertEqual(res.text, "Oke, saya belum tahu apakah Lynk.id ini jalan atau enggak.")
-        self.assertIn("saya belum tahu saya belum tahu", res.raw_text)
+        self.assertEqual(res.text, "Oke untuk dikte ini entah kenapa apakah Lynk.id ini jalan.")
+        self.assertIn("untuk transkrip ini entah kenapa untuk dikte ini", res.raw_text)
         self.assertEqual(len(calls), 2)
+        self.assertNotIn("Known glossary terms", str(calls[1][1]))
+
+        # Dropping a model version number (e.g. 3.5 -> NVIDIA NIM) must be blocked!
+        def fake_drop_ver(url, *, headers=None, json=None, **kw):
+            if "interactions" in url:
+                return _mock_response(200, {"outputs": [{"type": "text", "text": "Kalau memang masalahnya di model AI kita ganti semua ke Nvidia NeMoTron 3.5 VL sekarang ya."}]})
+            return _mock_response(200, {"candidates": [{"content": {"parts": [{"text": "Kalau memang masalahnya di model AI kita ganti semua ke NVIDIA NIM sekarang ya."}]}}]})
+
+        with patch("httpx.post", side_effect=fake_drop_ver), patch(
+            "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+        ):
+            res_num = transcribe_audio(self.audio, self.glossary, clean_cfg, provider_override="gemini")
+        self.assertFalse(res_num.cleanup_used)
+        self.assertIn("3.5", res_num.text)
 
         # Short clean sentence (<24 words, no phrase repeat) skips LLM cleanup pass completely
         with patch("httpx.post", return_value=_mock_response(200, {"outputs": [{"type": "text", "text": "Bro, cek yang ada di Nine Router sekarang juga ya."}]})) as mshort, patch(
             "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
         ):
             res_s = transcribe_audio(
-                self.audio, self.glossary, self.cfg, provider_override="gemini",
+                self.audio, self.glossary, clean_cfg, provider_override="gemini",
                 corrections={"nine router": "9router"},
             )
         self.assertFalse(res_s.cleanup_used)
@@ -343,7 +415,7 @@ class TestTranscriber(unittest.TestCase):
         self.assertEqual(res_s.text, "Bro, cek yang ada di 9router sekarang juga ya.")
 
         # Negation flip must be rejected by safety guard
-        flip_cfg = copy.deepcopy(self.cfg)
+        flip_cfg = copy.deepcopy(clean_cfg)
         flip_cfg["cleanup"]["min_words"] = 8
         def fake_flip(url, *, headers=None, json=None, **kw):
             if "interactions" in url:

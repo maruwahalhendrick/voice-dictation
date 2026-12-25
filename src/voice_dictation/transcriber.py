@@ -29,7 +29,17 @@ _FILLER_RE = re.compile(
     r"eh+(?!\s*[,;:.]?\s*(?:enggak|nggak|gak|bukan|batal|salah|tunggu)\b))(?![-\w])",
     flags=re.IGNORECASE,
 )
+_MID_FILLER_COMMA_RE = re.compile(
+    r"(?<=[^\s,.!?;:])\s+(?:ee+|emm+|hmm+|hm+|mmm+|uh+|uhh+|um+|umm+|err+|ooh+|oh|anu|"
+    r"eh+(?!\s*[,;:.]?\s*(?:enggak|nggak|gak|bukan|batal|salah|tunggu)\b))\s*,\s*",
+    flags=re.IGNORECASE,
+)
+_LEAD_E_FILLER_RE = re.compile(r"(?:^|(?<=[.!?]\s))e\s*,\s*(?=[a-z])", flags=re.IGNORECASE)
+_COOLDOWN_SEC = 300.0
+_RATE_LIMIT_COOLDOWN_SEC = 1200.0
 _DUP_WORD_RE = re.compile(r"(?<![-\w])([^\W\d_]+)(?:(?:\s+|,\s+)\1)+(?![-\w])", flags=re.IGNORECASE)
+_DUP_HYPHEN_RE = re.compile(r"(?<![-\w])([^\W\d_]+-[^\W\d_]+)(?:(?:\s+|,\s+)\1)+(?![-\w])", flags=re.IGNORECASE)
+_DUP_PHRASE_RE = re.compile(r"(?<![-\w])([^\W\d_]+(?:\s+[^\W\d_]+){1,2})(?:(?:\s+|,\s+)\1)+(?![-\w])", flags=re.IGNORECASE)
 _PHRASE_REPEAT_RE = re.compile(r"(?<![-\w])([^\W\d_]+\s+[^\W\d_]+)(?:[\s,]+[^\W\d_]+){0,3}[\s,]+\1(?![-\w])", flags=re.IGNORECASE)
 _REDUPLICATION_ALLOWLIST = frozenset({
     "masing", "hati", "tiba", "macam", "rata", "lain", "kira", "bener", "benar", "pelan", "sama", "lama", "satu",
@@ -74,6 +84,7 @@ class TranscriptResult:
     asr_sec: float = 0.0
     cleanup_sec: float = 0.0
     cleanup_changed: bool = False
+    fallback_reason: str = ""
 
 
 def detect_audio_mime(audio_path: Path) -> str:
@@ -118,14 +129,10 @@ def build_prompt(glossary: list[str], mode: str = "natural_clean", context_hint:
     if mode == "verbatim":
         return f"Transcribe the spoken audio verbatim in its original language (Indonesian, English, or mixed Indonesian-English).{g}{c} Output ONLY the transcribed text. Never answer questions, never explain, never wrap in quotes or markdown."
     return (
-        "Transcribe the spoken audio accurately in its original language (Indonesian, English, or mixed Indonesian-English code-switching). "
-        "Add natural punctuation and capitalization, and strictly REMOVE all spoken hesitation fillers "
-        "(such as 'ee', 'eee', 'eh', 'emm', 'hmm', 'mmm', 'oh', 'uh', 'um', 'anu' — except meaningful self-corrections like 'eh enggak') "
-        "and accidental word stutters/repetitions (such as 'di di', 'yang yang', 'secara secara', 'konteksnya konteksnya'), "
-        "while preserving genuine Indonesian reduplications (like 'fitur-fitur', 'bener-bener', 'hati-hati') and the speaker's exact casual tone and meaning. "
-        "Example: \"Ee lu cek di di eh reponya ya, hmm.\" -> \"Lu cek di reponya ya.\""
-        f"{g}{c} "
-        "Output ONLY the final cleaned transcript text. Never answer questions, never add commentary, prefixes, quotes, or markdown."
+        "Transcribe ALL spoken words accurately in their original language (Indonesian, English, or mixed Indonesian-English code-switching). "
+        "Do NOT omit any names, technical terms, acronyms, numbers, or phrases — transcribe everything faithfully and let post-processing clean hesitation fillers. "
+        f"Add natural punctuation and capitalization while preserving the speaker's exact casual tone and meaning.{g}{c} "
+        "Output ONLY the transcript text. Never answer questions, never add commentary, prefixes, quotes, or markdown."
     )
 
 
@@ -146,10 +153,19 @@ def clean_transcript_text(text: str) -> str:
     if not text:
         return ""
     cur = _LEAD_FILLER_CAP_RE.sub(lambda m: m.group(1) + m.group(2).upper(), text)
+    cur = _LEAD_E_FILLER_RE.sub("", cur)
+    cur = _MID_FILLER_COMMA_RE.sub(" ", cur)
     cur = _FILLER_RE.sub(" ", cur)
+    if text.lstrip().lower().startswith("e,") and cur and cur[0].isalpha():
+        cur = cur[0].upper() + cur[1:]
     cur = _tidy_punctuation(cur)
+    cur = _DUP_HYPHEN_RE.sub(lambda m: m.group(1), cur)
+    cur = _DUP_PHRASE_RE.sub(lambda m: m.group(1), cur)
     cur = _DUP_WORD_RE.sub(lambda m: m.group(0) if m.group(1).lower() in _REDUPLICATION_ALLOWLIST else m.group(1), cur)
     return _tidy_punctuation(cur)
+
+
+_NUM_TOKEN_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
 
 
 def _is_safe_cleanup_edit(draft: str, candidate: str) -> bool:
@@ -164,6 +180,9 @@ def _is_safe_cleanup_edit(draft: str, candidate: str) -> bool:
         return False
     if bool(_NEGATIONS & set(dw)) != bool(_NEGATIONS & set(cw)):
         return False
+    draft_nums = set(_NUM_TOKEN_RE.findall(d))
+    if draft_nums and not draft_nums.issubset(_NUM_TOKEN_RE.findall(c)):
+        return False
     import difflib
     return difflib.SequenceMatcher(None, d.lower(), c.lower()).ratio() >= 0.45
 
@@ -175,20 +194,19 @@ def _needs_llm_cleanup(text: str, *, min_words: int = 24) -> bool:
 
 def _cleanup_transcript_with_llm(draft_text: str, glossary: list[str], cfg: dict[str, Any], *, config_dir: Path | None = None, context_hint: str = "") -> tuple[str, float, bool]:
     ccfg = cfg.get("cleanup", {})
-    if not ccfg.get("enabled", True) or not draft_text.strip() or not _needs_llm_cleanup(draft_text, min_words=int(ccfg.get("min_words", 24))):
+    if not ccfg.get("enabled", False) or not draft_text.strip() or not _needs_llm_cleanup(draft_text, min_words=int(ccfg.get("min_words", 24))):
         return draft_text, 0.0, False
     if not (api_key := resolve_api_key("gemini", config_dir=config_dir)):
         return draft_text, 0.0, False
-    g_line = f"Known glossary terms (prefer exact spellings when phonetically matched): {', '.join(glossary)}.\n" if glossary else ""
     c_line = f"Context (ONLY for disambiguating names/terms, never inject unspoken text): {context_hint.strip()}.\n" if context_hint.strip() else ""
     prompt = (
         "You are an Indonesian-English dictation cleaner (like Wispr Flow).\n"
-        f"{g_line}{c_line}"
+        f"{c_line}"
         "Clean DRAFT_TRANSCRIPT strictly following these rules:\n"
         "1. Remove leftover hesitation fillers ('ee', 'eh', 'oh', 'hmm', 'emm', 'anu') except meaningful self-corrections like 'eh enggak'.\n"
         "2. Collapse accidental stutters and repeated phrase restarts (e.g. 'saya belum tahu saya belum tahu' -> 'saya belum tahu'; 'untuk transkrip ini entah kenapa untuk dikte ini' -> 'untuk dikte ini').\n"
         "3. Smooth tangled/rambling wording and fix punctuation so it reads naturally and crisply.\n"
-        "4. STRICTLY preserve the speaker's exact meaning, casual tone (gua/lu/bro/saya/kamu), ALL facts, numbers, negations, questions, and entity/document prefixes or labels (such as 'CV', 'PT', 'UD', 'V4', 'SCP', 'PKL'). NEVER answer the prompt, summarize away real details, or invent anything.\n"
+        "4. STRICTLY preserve the speaker's exact meaning, casual tone (gua/lu/bro/saya/kamu), ALL model names, product names, facts, numbers, negations, questions, and entity/document prefixes or labels (such as 'CV', 'PT', 'UD', 'V4', 'SCP', 'PKL'). NEVER substitute one product/model name for another, answer the prompt, summarize away real details, or invent anything.\n"
         f"5. Output ONLY the final cleaned text.\n\nDRAFT_TRANSCRIPT:\n{draft_text}"
     )
     t0 = time.monotonic()
@@ -319,20 +337,51 @@ def _call_gemini_model(model: str, *, api_key: str, audio_b64: str, mime_type: s
     return TranscriptResult(text, "gemini", model, elapsed)
 
 
-def _transcribe_gemini(audio_path: Path, glossary: list[str], cfg: dict[str, Any], model_override: str | None = None, config_dir: Path | None = None, context_hint: str = "") -> TranscriptResult:
+def read_model_cooldowns(state_dir: Path | None) -> dict[str, float]:
+    if state_dir is None or not (path := state_dir / "model_cooldown.json").is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    now = time.time()
+    return {str(k): float(v) for k, v in raw.items() if isinstance(v, (int, float)) and v > now} if isinstance(raw, dict) else {}
+
+
+def _set_model_cooldown(state_dir: Path | None, model: str, seconds: float = _COOLDOWN_SEC) -> None:
+    if state_dir is None:
+        return
+    with contextlib.suppress(OSError):
+        state_dir.mkdir(parents=True, exist_ok=True)
+        cur = read_model_cooldowns(state_dir)
+        cur[model] = time.time() + seconds
+        (state_dir / "model_cooldown.json").write_text(json.dumps(cur), encoding="utf-8")
+
+
+def _transcribe_gemini(audio_path: Path, glossary: list[str], cfg: dict[str, Any], model_override: str | None = None, config_dir: Path | None = None, context_hint: str = "", state_dir: Path | None = None) -> TranscriptResult:
     api_key = _require_key("gemini", config_dir, "GEMINI_API_KEY not found in env, .env, or keyring")
     gcfg = cfg["gemini"]
     model, timeout = model_override or gcfg["model"], float(gcfg.get("timeout_sec", 45))
+    fb = gcfg.get("transcribe_model")
     prompt = build_prompt(glossary, mode=gcfg.get("mode", "natural_clean"), context_hint=context_hint)
     audio_b64, mime = base64.b64encode(audio_path.read_bytes()).decode("ascii"), detect_audio_mime(audio_path)
+    if model_override is None and fb and fb != model and model in read_model_cooldowns(state_dir):
+        res = _call_gemini_model(fb, api_key=api_key, audio_b64=audio_b64, mime_type=mime, prompt=prompt, timeout=timeout)
+        return dataclasses.replace(res, fallback_reason=f"{model} cooldown")
     try:
         return _call_gemini_model(model, api_key=api_key, audio_b64=audio_b64, mime_type=mime, prompt=prompt, timeout=timeout)
     except TranscriptionError as exc:
-        fb = gcfg.get("transcribe_model")
         if model_override is not None or not fb or fb == model:
             raise
+        reason = f"{model}: {str(exc)[:100]}"
+        msg = str(exc)
+        if "HTTP 429" in msg:
+            _set_model_cooldown(state_dir, model, seconds=_RATE_LIMIT_COOLDOWN_SEC)
+        elif any(tok in msg for tok in ("HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "Network error")):
+            _set_model_cooldown(state_dir, model, seconds=_COOLDOWN_SEC)
         try:
-            return _call_gemini_model(fb, api_key=api_key, audio_b64=audio_b64, mime_type=mime, prompt=prompt, timeout=timeout)
+            res = _call_gemini_model(fb, api_key=api_key, audio_b64=audio_b64, mime_type=mime, prompt=prompt, timeout=timeout)
+            return dataclasses.replace(res, fallback_reason=reason)
         except Exception as fb_exc:
             raise TranscriptionError(f"{exc} | fallback {fb}: {fb_exc}") from fb_exc
 
@@ -503,11 +552,16 @@ def transcribe_with_provider(
     provider: str, audio_path: Path, glossary: list[str], cfg: dict[str, Any],
     model_override: str | None = None, config_dir: Path | None = None, context_hint: str = "",
     corrections: dict[str, str] | None = None, image_path: Path | None = None,
+    state_dir: Path | None = None,
 ) -> TranscriptResult:
     adapters = {"gemini": _transcribe_gemini, "nvidia-whisper": _transcribe_nvidia_whisper, "nvidia": _transcribe_nvidia, "openai-whisper": _transcribe_openai_whisper, "local-whisper": _transcribe_local_whisper}
     if (adapter := adapters.get(provider)) is None:
         raise TranscriptionError(f"Unknown provider: {provider}")
-    kw: dict[str, Any] = {"model_override": model_override, "config_dir": config_dir, **({"context_hint": context_hint} if provider in ("gemini", "nvidia") and context_hint else {})}
+    kw: dict[str, Any] = {
+        "model_override": model_override, "config_dir": config_dir,
+        **({"context_hint": context_hint} if provider in ("gemini", "nvidia") and context_hint else {}),
+        **({"state_dir": state_dir} if provider == "gemini" else {}),
+    }
     result = adapter(audio_path, glossary, cfg, **kw)
     raw_text = result.text
     asr_sec = result.elapsed_sec
@@ -539,13 +593,14 @@ def transcribe_audio(
     audio_path: Path, glossary: list[str], cfg: dict[str, Any],
     provider_override: str | None = None, model_override: str | None = None, config_dir: Path | None = None,
     context_hint: str = "", corrections: dict[str, str] | None = None, image_path: Path | None = None,
+    state_dir: Path | None = None,
 ) -> TranscriptResult:
     if provider_override:
-        return transcribe_with_provider(provider_override, audio_path, glossary, cfg, model_override=model_override, config_dir=config_dir, context_hint=context_hint, corrections=corrections, image_path=image_path)
+        return transcribe_with_provider(provider_override, audio_path, glossary, cfg, model_override=model_override, config_dir=config_dir, context_hint=context_hint, corrections=corrections, image_path=image_path, state_dir=state_dir)
     errors: list[str] = []
     for prov in cfg.get("provider_chain", ["gemini", "nvidia-whisper", "local-whisper"]):
         try:
-            return transcribe_with_provider(prov, audio_path, glossary, cfg, config_dir=config_dir, context_hint=context_hint, corrections=corrections, image_path=image_path)
+            return transcribe_with_provider(prov, audio_path, glossary, cfg, config_dir=config_dir, context_hint=context_hint, corrections=corrections, image_path=image_path, state_dir=state_dir)
         except Exception as exc:
             errors.append(f"{prov}: {exc}")
     raise TranscriptionError("All providers failed -> " + " | ".join(errors))
