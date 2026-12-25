@@ -266,17 +266,33 @@ def _clean_output(text: str) -> str:
     return cur
 
 
+def _adaptive_read_timeout(audio_path: Path, max_timeout: float) -> float:
+    """Scale read timeout for 16kHz mono PCM WAV so short clips fail fast without starving long clips."""
+    if audio_path.suffix.lower() != ".wav":
+        return max_timeout
+    try:
+        size = audio_path.stat().st_size
+    except OSError:
+        return max_timeout
+    est_sec = max(0.0, (size - 44) / 32000.0)
+    return min(max_timeout, max(15.0, est_sec * 0.5 + 12.0))
+
+
 def _post_with_retry(url: str, *, headers: dict[str, str], timeout: float, json_body: dict[str, Any] | None = None, data: dict[str, Any] | None = None, files: dict[str, Any] | None = None) -> Any:
     import httpx
+    req_timeout = httpx.Timeout(timeout, connect=min(5.0, timeout), write=min(10.0, timeout), pool=min(5.0, timeout))
     last_exc: Exception | None = None
     for attempt in range(2):
         try:
-            resp = httpx.post(url, headers=headers, data=data, files=files, timeout=timeout) if files is not None else httpx.post(url, headers=headers, json=json_body, timeout=timeout)
+            resp = httpx.post(url, headers=headers, data=data, files=files, timeout=req_timeout) if files is not None else httpx.post(url, headers=headers, json=json_body, timeout=req_timeout)
             if resp.status_code in (429, 500, 502, 503, 504) and attempt == 0:
                 time.sleep(0.4)
                 continue
             return resp
-        except (httpx.TimeoutException, httpx.TransportError) as exc:
+        except httpx.TimeoutException as exc:
+            # Fail fast on timeout so fallback runs immediately instead of double-stalling.
+            raise TranscriptionError(f"Network timeout: {exc}") from exc
+        except httpx.TransportError as exc:
             last_exc = exc
             if attempt == 0:
                 time.sleep(0.4)
@@ -361,7 +377,8 @@ def _set_model_cooldown(state_dir: Path | None, model: str, seconds: float = _CO
 def _transcribe_gemini(audio_path: Path, glossary: list[str], cfg: dict[str, Any], model_override: str | None = None, config_dir: Path | None = None, context_hint: str = "", state_dir: Path | None = None) -> TranscriptResult:
     api_key = _require_key("gemini", config_dir, "GEMINI_API_KEY not found in env, .env, or keyring")
     gcfg = cfg["gemini"]
-    model, timeout = model_override or gcfg["model"], float(gcfg.get("timeout_sec", 45))
+    model = model_override or gcfg["model"]
+    timeout = _adaptive_read_timeout(audio_path, float(gcfg.get("timeout_sec", 45)))
     fb = gcfg.get("transcribe_model")
     prompt = build_prompt(glossary, mode=gcfg.get("mode", "natural_clean"), context_hint=context_hint)
     audio_b64, mime = base64.b64encode(audio_path.read_bytes()).decode("ascii"), detect_audio_mime(audio_path)
@@ -377,7 +394,7 @@ def _transcribe_gemini(audio_path: Path, glossary: list[str], cfg: dict[str, Any
         msg = str(exc)
         if "HTTP 429" in msg:
             _set_model_cooldown(state_dir, model, seconds=_RATE_LIMIT_COOLDOWN_SEC)
-        elif any(tok in msg for tok in ("HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "Network error")):
+        elif any(tok in msg for tok in ("HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "Network error", "Network timeout")):
             _set_model_cooldown(state_dir, model, seconds=_COOLDOWN_SEC)
         try:
             res = _call_gemini_model(fb, api_key=api_key, audio_b64=audio_b64, mime_type=mime, prompt=prompt, timeout=timeout)
@@ -509,7 +526,7 @@ def _transcribe_nvidia_whisper(audio_path: Path, glossary: list[str], cfg: dict[
     with grpc.secure_channel(nwcfg.get("grpc_target", "grpc.nvcf.nvidia.com:443"), grpc.ssl_channel_credentials()) as chan:
         call = chan.unary_unary("/nvidia.riva.asr.RivaSpeechRecognition/Recognize", request_serializer=lambda x: x, response_deserializer=lambda x: x)
         try:
-            resp = call(req, metadata=[("function-id", model_override or nwcfg.get("function_id", "b702f636-f60c-4a3d-a6f4-f3568c13bd7d")), ("authorization", f"Bearer {api_key}")], timeout=float(nwcfg.get("timeout_sec", 30)))
+            resp = call(req, metadata=[("function-id", model_override or nwcfg.get("function_id", "b702f636-f60c-4a3d-a6f4-f3568c13bd7d")), ("authorization", f"Bearer {api_key}")], timeout=float(nwcfg.get("timeout_sec", 20)))
         except grpc.RpcError as exc:
             raise TranscriptionError(f"NVIDIA NIM Whisper gRPC {exc.code()}: {exc.details()}") from exc
     return _finalize_whisper(_decode_riva_recognize_response(resp), "nvidia-whisper", f"openai/whisper-large-v3 ({lang})", time.monotonic() - t0)

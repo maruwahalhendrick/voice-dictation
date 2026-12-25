@@ -13,7 +13,7 @@ DEFAULT_HERMES_ENV = Path.home() / ".hermes/.env"
 DEFAULT_CONFIG: dict[str, Any] = {
     "provider_chain": ["gemini", "nvidia-whisper", "local-whisper"],
     "gemini": {"model": "gemini-3.5-transcribe", "transcribe_model": "gemini-3.5-flash-lite", "mode": "natural_clean", "timeout_sec": 45},
-    "nvidia_whisper": {"grpc_target": "grpc.nvcf.nvidia.com:443", "function_id": "b702f636-f60c-4a3d-a6f4-f3568c13bd7d", "language": "id", "timeout_sec": 60},
+    "nvidia_whisper": {"grpc_target": "grpc.nvcf.nvidia.com:443", "function_id": "b702f636-f60c-4a3d-a6f4-f3568c13bd7d", "language": "id", "timeout_sec": 20},
     "nvidia": {"base_url": "https://integrate.api.nvidia.com/v1", "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "enable_thinking": False, "timeout_sec": 25},
     "openai_whisper": {"base_url": "", "model": "whisper-large-v3-turbo", "language": "", "timeout_sec": 20},
     "local_whisper": {"python_bin": str(Path.home() / ".hermes/hermes-agent/venv/bin/python"), "model_dir": str(Path.home() / "models/faster-whisper-base"), "compute_type": "int8", "cpu_threads": 4, "timeout_sec": 60},

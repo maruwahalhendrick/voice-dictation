@@ -320,6 +320,45 @@ class TestTranscriber(unittest.TestCase):
                 from voice_dictation.transcriber import read_model_cooldowns
                 self.assertGreater(read_model_cooldowns(rl_dir)["gemini-3.5-transcribe"] - _t.time(), 1000)
 
+    def test_timeout_fails_fast_without_retry_and_uses_adaptive_timeout(self):
+        from voice_dictation.transcriber import _adaptive_read_timeout, read_model_cooldowns
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            short_wav = p / "short.wav"
+            short_wav.write_bytes(b"\x00" * (44 + 32000 * 5))
+            mid_wav = p / "mid.wav"
+            mid_wav.write_bytes(b"\x00" * (44 + 32000 * 26))
+            long_wav = p / "long.wav"
+            long_wav.write_bytes(b"\x00" * (44 + 32000 * 180))
+            ogg = p / "clip.ogg"
+            ogg.write_bytes(b"\x00" * 1000)
+            self.assertEqual(_adaptive_read_timeout(short_wav, 45.0), 15.0)
+            self.assertEqual(_adaptive_read_timeout(mid_wav, 45.0), 25.0)
+            self.assertEqual(_adaptive_read_timeout(long_wav, 45.0), 45.0)
+            self.assertEqual(_adaptive_read_timeout(ogg, 45.0), 45.0)
+
+            seen = []
+            def fake_timeout(url, *, headers=None, json=None, timeout=None, **kw):
+                seen.append((url, timeout))
+                if "interactions" in url:
+                    raise httpx.ReadTimeout("timed out")
+                return _mock_response(200, {"candidates": [{"content": {"parts": [{"text": "Fast fallback ok."}]}}]})
+
+            state_dir = p / "state"
+            with patch("httpx.post", side_effect=fake_timeout), patch(
+                "voice_dictation.transcriber.resolve_api_key", return_value="fake-key"
+            ):
+                res = transcribe_audio(short_wav, self.glossary, self.cfg, state_dir=state_dir)
+            # Only 1 attempt on interactions (no retry on timeout!) + 1 fallback call
+            self.assertEqual(len(seen), 2)
+            self.assertIsInstance(seen[0][1], httpx.Timeout)
+            self.assertEqual(seen[0][1].connect, 5.0)
+            self.assertEqual(seen[0][1].read, 15.0)
+            self.assertEqual(res.model, "gemini-3.5-flash-lite")
+            self.assertIn("Network timeout", res.fallback_reason)
+            self.assertIn("gemini-3.5-transcribe", read_model_cooldowns(state_dir))
+
     def test_clean_transcript_text_strips_fillers_stutters_and_preserves_reduplications(self):
         self.assertEqual(clean_transcript_text("Oke, Bro. eh, ceritanya gua cek ee di di katalog."), "Oke, Bro. Ceritanya gua cek di katalog.")
         self.assertEqual(clean_transcript_text("Config. Hmm. Cron token wise."), "Config. Cron token wise.")
