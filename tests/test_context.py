@@ -132,7 +132,7 @@ class TestContext(unittest.TestCase):
                 self.assertNotIn(noisy, ctx.dynamic_terms)
 
     def test_extract_proper_nouns_skips_singleton_sentence_starters(self):
-        text = "Walaupun dipakai gua bingung. Gimana menurut lu? Lagi ngerjain Katsyaa di PKL."
+        text = "Walaupun dipakai gua bingung. Gimana menurut lu? \"Maksud gua\" Jalankan Selection. Lagi ngerjain Katsyaa di PKL."
         self.assertEqual(extract_proper_nouns_from_text(text, min_count=1), ["Katsyaa", "PKL"])
         # Repeated sentence-start proper noun IS preserved
         self.assertEqual(

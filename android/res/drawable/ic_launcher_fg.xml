@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Microphone capsule -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M54,28c-5.52,0 -10,4.48 -10,10v16c0,5.52 4.48,10 10,10s10,-4.48 10,-10V38c0,-5.52 -4.48,-10 -10,-10z" />
+    <!-- Mic stand arc -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M71,54c0,9.39 -7.61,17 -17,17s-17,-7.61 -17,-17h-4c0,10.94 8.39,19.93 19,20.91V82h-9v4h22v-4h-9v-7.09c10.61,-0.98 19,-9.97 19,-20.91h-4z" />
+</vector>

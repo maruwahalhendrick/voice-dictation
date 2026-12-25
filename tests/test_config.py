@@ -186,6 +186,13 @@ class TestConfig(unittest.TestCase):
                 ),
                 "Bro, tolong buatin QR-nya buat smart ingest.",
             )
+            self.assertEqual(
+                apply_corrections(
+                    "Buat alat M3 1,7P di Piharmas dan Piharnas bukan di Hermas, cek smart English, deep-tech berita harian, butuh Dexer, retrieval augmented crap, lakukan di kursif untuk model ALM 3.",
+                    DEFAULT_CORRECTIONS,
+                ),
+                "Buat LFM3 1.7B di Pi harness dan Pi harness bukan di Hermes, cek smart ingest, deep dive berita harian, butuh indexer, Retrieval-Augmented Generation, lakukan recursive untuk model LFM3.",
+            )
             self.assertFalse(load_config(config_dir=cfg_dir)["cleanup"]["enabled"])
 
 

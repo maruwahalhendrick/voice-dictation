@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Voice Dictate</string>
+    <string name="ime_name">Voice Dictate (Gemini)</string>
+    <string name="subtype_label">Voice (ID/EN)</string>
+</resources>
