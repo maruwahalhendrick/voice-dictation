@@ -193,6 +193,13 @@ class TestConfig(unittest.TestCase):
                 ),
                 "Buat LFM3 1.7B di Pi harness dan Pi harness bukan di Hermes, cek smart ingest, deep dive berita harian, butuh indexer, Retrieval-Augmented Generation, lakukan recursive untuk model LFM3.",
             )
+            self.assertEqual(
+                apply_corrections(
+                    "Model satu sampai tiga pilihan parameter tetap punya pilihan desain.",
+                    DEFAULT_CORRECTIONS,
+                ),
+                "Model satu sampai tiga billion parameter tetap punya pilihan desain.",
+            )
             self.assertFalse(load_config(config_dir=cfg_dir)["cleanup"]["enabled"])
 
 

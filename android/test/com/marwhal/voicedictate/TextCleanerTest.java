@@ -78,6 +78,9 @@ public final class TextCleanerTest {
                 "Buat LFM3 1.7B di Pi harness bukan Hermes, smart ingest, deep dive berita harian, indexer, Retrieval-Augmented Generation, recursive LFM3.",
                 TextCleaner.applyCorrections(
                         "Buat alat M3 1,7P di Piharmas bukan Hermas, smart English, deep-tech berita harian, Dexer, retrieval augmented crap, di kursif ALM 3.", c));
+        assertEq("pilihan parameter -> billion parameter without breaking pilihan",
+                "Model tiga billion parameter punya pilihan desain.",
+                TextCleaner.applyCorrections("Model tiga pilihan parameter punya pilihan desain.", c));
 
         // Non-cascading check
         Map<String, String> chain = TextCleaner.parseCorrectionsText("alpha -> beta\nbeta -> gamma");

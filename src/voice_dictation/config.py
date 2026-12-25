@@ -40,7 +40,7 @@ DEFAULT_GLOSSARY: list[str] = [
     "Cloudflare", "Canva", "Nano Banana", "9router", "Google Flow", "CV HMW Stuff", "BSL",
     "Nemotron 3.5 Super VL", "Pi harness", "smart ingest",
     "LFM3", "LFM3 1.7B", "indexer", "deep dive", "recursive",
-    "Retrieval-Augmented Generation", "RAG", "Colab",
+    "Retrieval-Augmented Generation", "RAG", "Colab", "billion parameter",
 ]
 
 CORE_GLOSSARY: tuple[str, ...] = (
@@ -143,6 +143,8 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "pemakaian traktir": "pemakaian terakhir",
     "piharmas": "Pi harness",
     "piharnas": "Pi harness",
+    "pilihan parameter": "billion parameter",
+    "pilihan parameternya": "billion parameternya",
     "pro tolong": "Bro, tolong",
     "punya novel": "punya Naufal",
     "psl": "BSL",

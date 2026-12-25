@@ -116,6 +116,8 @@ public final class DefaultDictionary {
         m.put("pemakaian traktir", "pemakaian terakhir");
         m.put("piharmas", "Pi harness");
         m.put("piharnas", "Pi harness");
+        m.put("pilihan parameter", "billion parameter");
+        m.put("pilihan parameternya", "billion parameternya");
         m.put("pro tolong", "Bro, tolong");
         m.put("psl", "BSL");
         m.put("punya novel", "punya Naufal");
