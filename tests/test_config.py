@@ -207,6 +207,13 @@ class TestConfig(unittest.TestCase):
                 ),
                 "Pakai Colab MCP buat Pi harness dan hasil fine-tuning LFM3, bisa pakai Pi atau OMP.",
             )
+            self.assertEqual(
+                apply_corrections(
+                    "Tolong cek at Lingua dan buka Google Collab untuk model Kaktus Needle 3.",
+                    DEFAULT_CORRECTIONS,
+                ),
+                "Tolong cek Edlink gua dan buka Google Colab untuk model Cactus Needle 3.",
+            )
             self.assertFalse(load_config(config_dir=cfg_dir)["cleanup"]["enabled"])
 
 

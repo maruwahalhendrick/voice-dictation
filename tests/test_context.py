@@ -140,6 +140,41 @@ class TestContext(unittest.TestCase):
             ["Katsyaa"],
         )
 
+    def test_harvest_session_reads_planner_content_ignores_user_typos_and_outranks_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = root / "ws"
+            (ws / "stale-prospera").mkdir(parents=True)
+
+            log_dir = root / "brain" / "conv-live" / ".system_generated" / "logs"
+            log_dir.mkdir(parents=True)
+            (log_dir / "transcript.jsonl").write_text(
+                '{"type":"USER_INPUT","content":"Bahas Karsia dan Kaktus di Collab"}\n'
+                '{"type":"PLANNER_RESPONSE","content":"Kita pakai Decepticon dan Decepticon dengan Cactus serta Cactus di Colab."}\n',
+                encoding="utf-8",
+            )
+
+            stems = harvest_session_terms(agy_brain_dir=root / "brain", hermes_db=root / "no.db")
+            self.assertIn("Decepticon", stems)
+            self.assertIn("Cactus", stems)
+            self.assertNotIn("Karsia", stems)
+            self.assertNotIn("Kaktus", stems)
+            self.assertNotIn("Collab", stems)
+
+            cfg = {
+                **DEFAULT_CONFIG,
+                "context": {**DEFAULT_CONFIG["context"], "workspace_roots": [str(ws)], "cache_ttl_sec": 0},
+            }
+            ctx = gather_context(
+                cfg,
+                static_glossary=["Hermes"],
+                include_window=False,
+                state_dir=root / "state",
+                agy_brain_dir=root / "brain",
+                hermes_db=root / "no.db",
+            )
+            self.assertLess(ctx.dynamic_terms.index("Decepticon"), ctx.dynamic_terms.index("Prospera"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -42,6 +42,7 @@ DEFAULT_GLOSSARY: list[str] = [
     "LFM3", "LFM3 1.7B", "indexer", "deep dive", "recursive",
     "Retrieval-Augmented Generation", "RAG", "Colab", "Colab MCP", "billion parameter",
     "OMP", "Kaggle", "OpenRouter", "Cerebras", "Groq",
+    "SINTA", "Scopus", "PKL", "NIDN", "Decepticon", "Cactus",
 ]
 
 CORE_GLOSSARY: tuple[str, ...] = (
@@ -63,6 +64,7 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "anti gravity": "Antigravity",
     "anti-graph": "Antigravity",
     "anti-gravity": "Antigravity",
+    "at lingua": "Edlink gua",
     "atling": "Edlink",
     "auto loan": "auto-learn",
     "auxilary": "auxiliary",
@@ -93,6 +95,7 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "freepbx desktop": "Freebuff desktop",
     "gateway teleran": "Gateway Telegram",
     "golossariumnya": "glosariumnya",
+    "google collab": "Google Colab",
     "groq atau whisper flow": "Granola atau Wispr Flow",
     "groq atau wispr flow": "Granola atau Wispr Flow",
     "halo fred": "Halo, bre",
@@ -107,6 +110,7 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "ibu moneita": "Ibu Moneyta",
     "ibu moneta": "Ibu Moneyta",
     "kacie ya": "Katsyaa",
+    "kaktus needle": "Cactus Needle",
     "kapersky": "Katsyaa",
     "kaspersky desktop": "Katsyaa Desktop",
     "kasih gua part untuk": "kasih gua path untuk",

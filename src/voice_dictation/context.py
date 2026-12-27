@@ -18,6 +18,7 @@ _STOPWORDS: frozenset[str] = frozenset((
     "monday tuesday wednesday thursday friday saturday sunday jan feb mar apr may jun jul aug sep oct nov dec january february march april june july august september october november december "
     "senin selasa rabu kamis jumat sabtu minggu januari februari maret april mei juni juli agustus september oktober november desember "
     "animation bot compare forensic generate gratitude hero injection pengujian recap scoring weekly cuman lalu seingat entar sisanya intinya makanya soalnya pokoknya jalankan selection "
+    "opsi evaluasi bahas fase ukuran berat disk stack tier dense rate history multi optional binary cloud entity glossary finetune fokus sobat "
     "ada adalah agak agar aja akan aku ambil antara apa apakah atau awal bagian bagus bahwa baik bakal banyak baru bawah bebas beberapa begini begitu belum benar berarti berhasil berikut berisi besar biar biasa bikin bilang bisa boleh bro buat buka bukan butuh cara cari cek coba cocok cukup cuma dah dalam dan dapat dari daripada deh dekat dengan depan dia diatas dibawah dibuat dulu emang enak entah gak ganti gas gini gitu gua gue gw habis hanya hapus hari harian harus hasil ini ingin isi itu jadi jalan jangan jauh jelas juga kalau kali kalo kami kamu kan karena kata kayak keadaan kecil keluar kemarin kenapa kerja kerjaan keseluruhan ketika khusus kita kok komputer konteks kurang lagi lain langsung lanjut latar layar lebih lewat lihat lu lumayan macam maka makin malah mana mantap mari masalah masih masuk mau memang menjadi menurut mereka mesin misal misalnya mungkin nah nama nanti nggak nya oke oleh orang pada padahal pakai pake paket paling panjang pas pasang pasti pelajari penting perlu pertama punya ringan saat saja salah sama sampai sangat satu saya seakan sebab sebagai sebelum sebenarnya secara sedang sedikit sekarang sekali selain selalu selesai semalam semua sendiri seperti sering sesi sesuai setelah setiap siap sih simpan sini sisi soal suara suatu sudah supaya tadi tahu tambah tanpa tapi tau tekan tentang terakhir terbaik terbaru terjadi terlalu termasuk ternyata terus tetap tetapi tiap tidak tinggal tolong topik tulis ubah udah udh ulang untuk waktu yang marwhal e430 ubuntu debian"
 ).split())
 
@@ -213,7 +214,7 @@ def harvest_session_terms(*, agy_brain_dir: Path = DEFAULT_AGY_BRAIN_DIR, hermes
         for _, path in heapq.nlargest(3, cands, key=lambda x: x[0]):
             with contextlib.suppress(OSError):
                 with open(path, "rb") as fh:
-                    fh.seek(max(0, path.stat().st_size - 32768))
+                    fh.seek(max(0, path.stat().st_size - 65536))
                     tail = fh.read().decode("utf-8", errors="ignore")
                 if path.suffix == ".jsonl":
                     texts = []
@@ -221,11 +222,12 @@ def harvest_session_terms(*, agy_brain_dir: Path = DEFAULT_AGY_BRAIN_DIR, hermes
                         if (s := ln.strip()).startswith("{"):
                             with contextlib.suppress(Exception):
                                 obj = json.loads(s)
-                                val = obj.get("content") if obj.get("type") == "USER_INPUT" else obj.get("response") if obj.get("type") == "PLANNER_RESPONSE" else None
-                                if isinstance(val, str):
-                                    texts.append(val)
+                                if obj.get("type") == "PLANNER_RESPONSE":
+                                    val = obj.get("content") or obj.get("response")
+                                    if isinstance(val, str) and val.strip():
+                                        texts.append(val)
                     if texts:
-                        terms.extend(extract_proper_nouns_from_text("\n".join(texts[-12:]), min_count=1))
+                        terms.extend(extract_proper_nouns_from_text("\n".join(texts[-8:]), min_count=2))
                 else:
                     terms.extend(extract_proper_nouns_from_text(tail, min_count=2))
 
@@ -263,10 +265,10 @@ def _load_or_refresh_ambient_terms(
             if isinstance(cached, dict) and 0.0 <= (time.time() - float(cached.get("ts", 0))) <= ttl and isinstance(cached.get("terms"), list):
                 return [t for t in cached["terms"] if isinstance(t, str)]
     ambient: list[str] = []
-    if ccfg.get("harvest_workspaces", True):
-        ambient.extend(harvest_workspace_terms(ccfg.get("workspace_roots", [])))
     if ccfg.get("harvest_sessions", True):
         ambient.extend(harvest_session_terms(agy_brain_dir=agy_brain_dir, hermes_db=hermes_db))
+    if ccfg.get("harvest_workspaces", True):
+        ambient.extend(harvest_workspace_terms(ccfg.get("workspace_roots", [])))
     ambient = _dedupe_terms(ambient, limit=60)
     with contextlib.suppress(OSError):
         state_dir.mkdir(parents=True, exist_ok=True)

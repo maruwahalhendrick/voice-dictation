@@ -36,6 +36,7 @@ public final class DefaultDictionary {
         m.put("anti gravity", "Antigravity");
         m.put("anti-graph", "Antigravity");
         m.put("anti-gravity", "Antigravity");
+        m.put("at lingua", "Edlink gua");
         m.put("atling", "Edlink");
         m.put("auto loan", "auto-learn");
         m.put("auxilary", "auxiliary");
@@ -65,6 +66,7 @@ public final class DefaultDictionary {
         m.put("freepbx desktop", "Freebuff desktop");
         m.put("gateway teleran", "Gateway Telegram");
         m.put("golossariumnya", "glosariumnya");
+        m.put("google collab", "Google Colab");
         m.put("groq atau whisper flow", "Granola atau Wispr Flow");
         m.put("groq atau wispr flow", "Granola atau Wispr Flow");
         m.put("halo fred", "Halo, bre");
@@ -79,6 +81,7 @@ public final class DefaultDictionary {
         m.put("ibu moneita", "Ibu Moneyta");
         m.put("ibu moneta", "Ibu Moneyta");
         m.put("kacie ya", "Katsyaa");
+        m.put("kaktus needle", "Cactus Needle");
         m.put("kapersky", "Katsyaa");
         m.put("kaspersky desktop", "Katsyaa Desktop");
         m.put("kasih gua part untuk", "kasih gua path untuk");
