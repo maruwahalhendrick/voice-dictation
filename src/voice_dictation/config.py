@@ -118,6 +118,7 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "kael'thas": "Edlink",
     "kaktus needle": "Cactus Needle",
     "kapersky": "Katsyaa",
+    "karsia": "Katsyaa",
     "kaspersky desktop": "Katsyaa Desktop",
     "kasih gua part untuk": "kasih gua path untuk",
     "kata excel": "Kata Axel",

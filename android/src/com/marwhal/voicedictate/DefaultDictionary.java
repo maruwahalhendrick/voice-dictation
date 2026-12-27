@@ -88,6 +88,7 @@ public final class DefaultDictionary {
         m.put("kael'thas", "Edlink");
         m.put("kaktus needle", "Cactus Needle");
         m.put("kapersky", "Katsyaa");
+        m.put("karsia", "Katsyaa");
         m.put("kaspersky desktop", "Katsyaa Desktop");
         m.put("kasih gua part untuk", "kasih gua path untuk");
         m.put("kata excel", "Kata Axel");

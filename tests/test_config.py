@@ -216,10 +216,10 @@ class TestConfig(unittest.TestCase):
             )
             self.assertEqual(
                 apply_corrections(
-                    "Token Kael'thas di Telegram BTech pakai harness B, ganti ke Lap Feri, cek Kacie, repo artex, dan Finnish.ai.",
+                    "Token Kael'thas di Telegram BTech pakai harness B, ganti ke Lap Feri, cek Kacie dan Karsia, repo artex, dan Finnish.ai.",
                     DEFAULT_CORRECTIONS,
                 ),
-                "Token Edlink di Telegram Pi-Tek pakai harness Pi, ganti ke Latveria, cek Katsyaa, repo ARTEX, dan Venice.ai.",
+                "Token Edlink di Telegram Pi-Tek pakai harness Pi, ganti ke Latveria, cek Katsyaa dan Katsyaa, repo ARTEX, dan Venice.ai.",
             )
             self.assertFalse(load_config(config_dir=cfg_dir)["cleanup"]["enabled"])
 
