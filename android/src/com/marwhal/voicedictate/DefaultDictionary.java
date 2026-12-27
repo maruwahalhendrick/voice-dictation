@@ -36,6 +36,7 @@ public final class DefaultDictionary {
         m.put("anti gravity", "Antigravity");
         m.put("anti-graph", "Antigravity");
         m.put("anti-gravity", "Antigravity");
+        m.put("artex", "ARTEX");
         m.put("at lingua", "Edlink gua");
         m.put("atling", "Edlink");
         m.put("auto loan", "auto-learn");
@@ -61,6 +62,7 @@ public final class DefaultDictionary {
         m.put("fashionesia", "Fashionia");
         m.put("fasionia", "Fashionia");
         m.put("file redmi", "file README");
+        m.put("finnish.ai", "Venice.ai");
         m.put("free buff", "Freebuff");
         m.put("freebuf", "Freebuff");
         m.put("freepbx desktop", "Freebuff desktop");
@@ -71,6 +73,7 @@ public final class DefaultDictionary {
         m.put("groq atau wispr flow", "Granola atau Wispr Flow");
         m.put("halo fred", "Halo, bre");
         m.put("halo, fred", "Halo, bre");
+        m.put("harness b", "harness Pi");
         m.put("hendryk", "Hendrick");
         m.put("hermas", "Hermes");
         m.put("hmw staff", "HMW Stuff");
@@ -80,7 +83,9 @@ public final class DefaultDictionary {
         m.put("ibu mona ita", "Ibu Moneyta");
         m.put("ibu moneita", "Ibu Moneyta");
         m.put("ibu moneta", "Ibu Moneyta");
+        m.put("kacie", "Katsyaa");
         m.put("kacie ya", "Katsyaa");
+        m.put("kael'thas", "Edlink");
         m.put("kaktus needle", "Cactus Needle");
         m.put("kapersky", "Katsyaa");
         m.put("kaspersky desktop", "Katsyaa Desktop");
@@ -90,6 +95,7 @@ public final class DefaultDictionary {
         m.put("katata", "Kak Tata");
         m.put("key ar", "QR");
         m.put("key ar-nya", "QR-nya");
+        m.put("lap feri", "Latveria");
         m.put("lfm 3", "LFM3");
         m.put("link tree", "Lynk.id");
         m.put("linktree", "Lynk.id");
@@ -144,6 +150,7 @@ public final class DefaultDictionary {
         m.put("sphtml", "SPA HTML");
         m.put("system cl tuh ctl", "sysctl");
         m.put("tanggapan layar", "tangkapan layar");
+        m.put("telegram btech", "Telegram Pi-Tek");
         m.put("toll calling", "tool calling");
         m.put("trafik email", "draft email");
         m.put("untuk kata-kata sendiri", "untuk Kak Tata sendiri");
