@@ -40,7 +40,8 @@ DEFAULT_GLOSSARY: list[str] = [
     "Cloudflare", "Canva", "Nano Banana", "9router", "Google Flow", "CV HMW Stuff", "BSL",
     "Nemotron 3.5 Super VL", "Pi harness", "smart ingest",
     "LFM3", "LFM3 1.7B", "indexer", "deep dive", "recursive",
-    "Retrieval-Augmented Generation", "RAG", "Colab", "billion parameter",
+    "Retrieval-Augmented Generation", "RAG", "Colab", "Colab MCP", "billion parameter",
+    "OMP", "Kaggle", "OpenRouter", "Cerebras", "Groq",
 ]
 
 CORE_GLOSSARY: tuple[str, ...] = (
@@ -69,6 +70,7 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "bagian redmi": "bagian README",
     "buat in key ar-nya": "buatin QR-nya",
     "chat gpt": "ChatGPT",
+    "collab mcp": "Colab MCP",
     "cv hmw staff": "CV HMW Stuff",
     "cv hmw.stuff": "CV HMW Stuff",
     "cv hw staff": "CV HMW Stuff",
@@ -82,6 +84,7 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "dikteasi": "diktasi",
     "dikursif": "recursive",
     "dldml": "DDL, DML",
+    "fan tuning": "fine-tuning",
     "fashionesia": "Fashionia",
     "fasionia": "Fashionia",
     "file redmi": "file README",
@@ -112,6 +115,7 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "katata": "Kak Tata",
     "key ar": "QR",
     "key ar-nya": "QR-nya",
+    "lfm 3": "LFM3",
     "link tree": "Lynk.id",
     "linktree": "Lynk.id",
     "live os": "LifeOS",
@@ -137,6 +141,8 @@ DEFAULT_CORRECTIONS: dict[str, str] = {
     "nvidia pl": "NVIDIA Nemotron 3.5 Super VL",
     "nvganim": "NVIDIA NIM",
     "p harness": "Pi harness",
+    "p-harness": "Pi harness",
+    "p atau omp": "Pi atau OMP",
     "pak haji kakakmu": "Kalau kamu",
     "pakai tie": "pakai Pi",
     "pcli": "Pi CLI",

@@ -200,6 +200,13 @@ class TestConfig(unittest.TestCase):
                 ),
                 "Model satu sampai tiga billion parameter tetap punya pilihan desain.",
             )
+            self.assertEqual(
+                apply_corrections(
+                    "Pakai collab MCP buat P-harness dan hasil fan tuning LFM 3, bisa pakai P atau OMP.",
+                    DEFAULT_CORRECTIONS,
+                ),
+                "Pakai Colab MCP buat Pi harness dan hasil fine-tuning LFM3, bisa pakai Pi atau OMP.",
+            )
             self.assertFalse(load_config(config_dir=cfg_dir)["cleanup"]["enabled"])
 
 

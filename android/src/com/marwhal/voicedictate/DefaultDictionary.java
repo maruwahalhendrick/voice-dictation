@@ -17,7 +17,7 @@ public final class DefaultDictionary {
             "Hermes", "AGY", "Antigravity", "NeuralKats", "Forged Lavente", "ThinkPad",
             "Supabase", "GitHub", "Pi CLI", "Pi harness", "LifeOS", "Second Brain", "Nemotron",
             "Nemotron 3.5 Super VL", "NVIDIA NIM", "9router", "HMW Stuff", "BSL", "Edlink",
-            "Maruwahal Hendrick", "LFM3", "Termux"
+            "Maruwahal Hendrick", "LFM3", "OMP", "Colab MCP", "Termux"
     ));
 
     public static final Map<String, String> DEFAULT_CORRECTIONS;
@@ -42,6 +42,7 @@ public final class DefaultDictionary {
         m.put("bagian redmi", "bagian README");
         m.put("buat in key ar-nya", "buatin QR-nya");
         m.put("chat gpt", "ChatGPT");
+        m.put("collab mcp", "Colab MCP");
         m.put("cv hmw staff", "CV HMW Stuff");
         m.put("cv hmw.stuff", "CV HMW Stuff");
         m.put("cv hw staff", "CV HMW Stuff");
@@ -55,6 +56,7 @@ public final class DefaultDictionary {
         m.put("dikteasi", "diktasi");
         m.put("dikursif", "recursive");
         m.put("dldml", "DDL, DML");
+        m.put("fan tuning", "fine-tuning");
         m.put("fashionesia", "Fashionia");
         m.put("fasionia", "Fashionia");
         m.put("file redmi", "file README");
@@ -85,6 +87,7 @@ public final class DefaultDictionary {
         m.put("katata", "Kak Tata");
         m.put("key ar", "QR");
         m.put("key ar-nya", "QR-nya");
+        m.put("lfm 3", "LFM3");
         m.put("link tree", "Lynk.id");
         m.put("linktree", "Lynk.id");
         m.put("live os", "LifeOS");
@@ -110,6 +113,8 @@ public final class DefaultDictionary {
         m.put("nvidia pl", "NVIDIA Nemotron 3.5 Super VL");
         m.put("nvganim", "NVIDIA NIM");
         m.put("p harness", "Pi harness");
+        m.put("p-harness", "Pi harness");
+        m.put("p atau omp", "Pi atau OMP");
         m.put("pak haji kakakmu", "Kalau kamu");
         m.put("pakai tie", "pakai Pi");
         m.put("pcli", "Pi CLI");
