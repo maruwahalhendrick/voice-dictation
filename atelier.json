@@ -1,0 +1,497 @@
+{
+  "protocol": "maruwahal-atelier/v1",
+  "slug": "voice-dictation",
+  "kind": "project",
+  "shelfTier": 1,
+  "station": "harness",
+  "date": "2026-12-28",
+  "title": {
+    "en": "voice-dictation: Hybrid Multi-Provider ID-EN Voice Dictation Suite",
+    "id": "voice-dictation: Sistem Dikte Suara Hibrida Multi-Provider ID-EN"
+  },
+  "subtitle": {
+    "en": "Zero-idle-RAM Linux CLI and 45 KB zero-Gradle Android Voice IME with bounded context injection and deterministic post-ASR cleaning",
+    "id": "CLI Linux nol-RAM-idle dan Android Voice IME 45 KB tanpa Gradle dengan injeksi konteks terbatas dan pembersihan pasca-ASR deterministik"
+  },
+  "summary": {
+    "en": "Low-latency Indonesian-English code-switching voice dictation system built for legacy hardware (ThinkPad E430, i5-2520M, 5.6 GiB RAM) and Android devices. Combines fail-fast multi-provider ASR routing (Gemini, NVIDIA NIM Whisper, local faster-whisper), privacy-safe active context harvesting capped at 28 prompt terms, and a Z3-verified single-pass O(N) cleaner running in 0.604 ms.",
+    "id": "Sistem dikte suara alih kode Indonesia-Inggris berlatensi rendah untuk perangkat keras lama (ThinkPad E430, i5-2520M, RAM 5,6 GiB) dan Android. Menggabungkan routing ASR multi-provider fail-fast (Gemini, NVIDIA NIM Whisper, faster-whisper lokal), pemanenan konteks aktif aman-privasi berbatas 28 istilah, serta pembersih deterministik O(N) satu lintasan terverifikasi Z3 dalam 0,604 ms."
+  },
+  "headlineStat": "P50 2.53s | -93.3% max hang",
+  "hardwareTarget": "Linux Mint X11 (ThinkPad E430, i5-2520M, 5.6 GiB RAM) + Android API 24-35 (45 KB APK)",
+  "installCmd": "pip install -e . && voice-dictate sync-defaults && voice-dictate doctor",
+  "tags": [
+    "voice-dictation",
+    "asr",
+    "code-switching",
+    "indonesia-english",
+    "android-ime",
+    "circuit-breaker",
+    "z3-verified"
+  ],
+  "metrics": [
+    {
+      "label": {
+        "en": "Post-fix median latency (P50)",
+        "id": "Latensi median pasca-fix (P50)"
+      },
+      "value": "2.53s",
+      "note": {
+        "en": "RTF 0.131 across 85 post-fix sessions (41.33 min)",
+        "id": "RTF 0,131 pada 85 sesi pasca-fix (41,33 menit)"
+      }
+    },
+    {
+      "label": {
+        "en": "Tail latency reduction (P95 / Max)",
+        "id": "Penurunan tail-latency (P95 / Maks)"
+      },
+      "value": "-46.1% / -93.3%",
+      "note": {
+        "en": "P95 12.62s -> 6.80s; Max 172.16s -> 11.54s",
+        "id": "P95 12,62s -> 6,80s; Maks 172,16s -> 11,54s"
+      }
+    },
+    {
+      "label": {
+        "en": "Field corpus logged",
+        "id": "Korpus lapangan tercatat"
+      },
+      "value": "333 sessions",
+      "note": {
+        "en": "170.46 minutes of real ID-EN audio",
+        "id": "170,46 menit audio riil ID-EN"
+      }
+    },
+    {
+      "label": {
+        "en": "O(N) correction hot path",
+        "id": "Jalur cepat koreksi O(N)"
+      },
+      "value": "0.604 ms",
+      "note": {
+        "en": "200 rules over 5.5 KB text on i5-2520M",
+        "id": "200 aturan pada teks 5,5 KB di i5-2520M"
+      }
+    },
+    {
+      "label": {
+        "en": "Android Voice IME APK",
+        "id": "APK Android Voice IME"
+      },
+      "value": "45 KB",
+      "note": {
+        "en": "Zero-Gradle pure Java build, v2+v3 signed",
+        "id": "Build Java murni tanpa Gradle, tanda tangan v2+v3"
+      }
+    },
+    {
+      "label": {
+        "en": "Automated verification suite",
+        "id": "Rangkaian verifikasi otomatis"
+      },
+      "value": "105 Py + 25 JVM",
+      "note": {
+        "en": "Includes Hypothesis property tests and Z3 SMT proofs",
+        "id": "Mencakup uji properti Hypothesis dan bukti SMT Z3"
+      }
+    }
+  ],
+  "visualizations": [
+    {
+      "id": "vd-longitudinal-matrix",
+      "type": "metric-matrix",
+      "title": {
+        "en": "Longitudinal Field Telemetry: Pre vs Post Fail-Fast Circuit Breaker",
+        "id": "Telemetri Lapangan Longitudinal: Sebelum vs Sesudah Fail-Fast Circuit Breaker"
+      },
+      "subtitle": {
+        "en": "Verified from 333 real-world dictations via scripts/analyze_telemetry.py (cutoff #249 after commit 1bf1ca4)",
+        "id": "Terverifikasi dari 333 dikte nyata melalui scripts/analyze_telemetry.py (batas #249 pasca commit 1bf1ca4)"
+      },
+      "columns": [
+        {
+          "key": "n",
+          "label": { "en": "Sessions", "id": "Sesi" }
+        },
+        {
+          "key": "audioMin",
+          "label": { "en": "Audio", "id": "Audio" },
+          "unit": "min"
+        },
+        {
+          "key": "p50",
+          "label": { "en": "P50 Lat", "id": "Lat P50" },
+          "unit": "s",
+          "higherIsBetter": false
+        },
+        {
+          "key": "p95",
+          "label": { "en": "P95 Lat", "id": "Lat P95" },
+          "unit": "s",
+          "higherIsBetter": false
+        },
+        {
+          "key": "p99",
+          "label": { "en": "P99 Lat", "id": "Lat P99" },
+          "unit": "s",
+          "higherIsBetter": false
+        },
+        {
+          "key": "maxLat",
+          "label": { "en": "Max Lat", "id": "Lat Maks" },
+          "unit": "s",
+          "higherIsBetter": false
+        },
+        {
+          "key": "rtf",
+          "label": { "en": "Median RTF", "id": "RTF Median" },
+          "higherIsBetter": false
+        }
+      ],
+      "rows": [
+        {
+          "label": "Pre fail-fast (#1-#248)",
+          "tag": "baseline",
+          "values": {
+            "n": 248,
+            "audioMin": 129.12,
+            "p50": 2.94,
+            "p95": 12.62,
+            "p99": 30.07,
+            "maxLat": 172.16,
+            "rtf": 0.141
+          }
+        },
+        {
+          "label": "Post fail-fast (#249-#333)",
+          "tag": "optimized",
+          "values": {
+            "n": 85,
+            "audioMin": 41.33,
+            "p50": 2.53,
+            "p95": 6.8,
+            "p99": 11.09,
+            "maxLat": 11.54,
+            "rtf": 0.131
+          }
+        },
+        {
+          "label": "All sessions (#1-#333)",
+          "tag": "aggregate",
+          "values": {
+            "n": 333,
+            "audioMin": 170.46,
+            "p50": 2.85,
+            "p95": 12.07,
+            "p99": 27.67,
+            "maxLat": 172.16,
+            "rtf": 0.139
+          }
+        }
+      ]
+    },
+    {
+      "id": "vd-hotpath-bench",
+      "type": "bar-comparison",
+      "title": {
+        "en": "Local Hot-Path Micro-Benchmarks (ThinkPad E430, i5-2520M)",
+        "id": "Mikro-Benchmark Jalur Cepat Lokal (ThinkPad E430, i5-2520M)"
+      },
+      "subtitle": {
+        "en": "Median execution time from scripts/bench.py (lower is better)",
+        "id": "Waktu eksekusi median dari scripts/bench.py (lebih rendah lebih baik)"
+      },
+      "unit": "ms",
+      "higherIsBetter": false,
+      "items": [
+        {
+          "label": "read_history (tail 20 / 40k rows)",
+          "value": 0.162,
+          "tone": "emerald",
+          "note": "8 KB reverse chunked seek"
+        },
+        {
+          "label": "riva_protobuf (163 KB PCM roundtrip)",
+          "value": 0.328,
+          "tone": "emerald",
+          "note": "Zero-dependency wire codec"
+        },
+        {
+          "label": "apply_corrections (200 rules, 5.5 KB)",
+          "value": 0.604,
+          "tone": "forest",
+          "note": "Single-pass O(N) compiled regex"
+        },
+        {
+          "label": "context_harvest (250 dirs + redaction)",
+          "value": 11.982,
+          "tone": "brass",
+          "note": "Cached with 120s TTL"
+        },
+        {
+          "label": "cli_cold_start (voice-dictate import)",
+          "value": 106.472,
+          "tone": "slate",
+          "note": "System Python 3, 0 MB idle RAM"
+        }
+      ]
+    },
+    {
+      "id": "vd-provider-share",
+      "type": "bar-comparison",
+      "title": {
+        "en": "Multi-Provider ASR Routing Distribution (N = 333)",
+        "id": "Distribusi Routing ASR Multi-Provider (N = 333)"
+      },
+      "subtitle": {
+        "en": "Actual session counts handled by each tier across 170.46 minutes of dictation",
+        "id": "Jumlah sesi aktual yang ditangani tiap tier sepanjang 170,46 menit dikte"
+      },
+      "unit": "sessions",
+      "higherIsBetter": true,
+      "items": [
+        {
+          "label": "gemini-3.5-transcribe (Primary)",
+          "value": 241,
+          "tone": "emerald",
+          "note": "72.4% share"
+        },
+        {
+          "label": "gemini-3.5-flash-lite (Circuit Fallback)",
+          "value": 82,
+          "tone": "forest",
+          "note": "24.6% share (429/timeout bypass)"
+        },
+        {
+          "label": "nvidia-whisper (gRPC Vendor Fallback)",
+          "value": 9,
+          "tone": "brass",
+          "note": "2.7% share (20s cap)"
+        },
+        {
+          "label": "local-whisper (faster-whisper-base int8)",
+          "value": 1,
+          "tone": "terracotta",
+          "note": "0.3% offline emergency tier"
+        }
+      ]
+    },
+    {
+      "id": "vd-architecture",
+      "type": "architecture-layers",
+      "title": {
+        "en": "Five-Stage Hybrid Dictation Pipeline",
+        "id": "Pipeline Dikte Hibrida Lima Tahap"
+      },
+      "subtitle": {
+        "en": "Separates sub-3s deterministic real-time dictation from asynchronous periodic vocabulary learning",
+        "id": "Memisahkan dikte real-time deterministik di bawah 3 detik dari pembelajaran kosakata berkala secara asinkron"
+      },
+      "layers": [
+        {
+          "tag": "STAGE 1",
+          "title": {
+            "en": "Zero-Idle Audio Capture (Linux CLI & 45 KB Android IME)",
+            "id": "Rekam Audio Nol-Idle (CLI Linux & Android IME 45 KB)"
+          },
+          "desc": {
+            "en": "Captures 16 kHz mono PCM WAV with 0.4s minimum guard via pw-record/arecord on Linux X11 or AudioRecord inside the standalone Java Android keyboard.",
+            "id": "Merekam WAV PCM mono 16 kHz dengan batas minimum 0,4 detik lewat pw-record/arecord di Linux X11 atau AudioRecord di keyboard Java Android mandiri."
+          },
+          "tone": "slate"
+        },
+        {
+          "tag": "STAGE 2",
+          "title": {
+            "en": "Bounded Privacy-Safe Context Harvester (Cap 28 Terms)",
+            "id": "Pemanen Konteks Aman-Privasi Terbatas (Maks 28 Istilah)"
+          },
+          "desc": {
+            "en": "Prioritizes active window terms, 21 core glossary entries, and PLANNER_RESPONSE session terms ahead of workspace directories while redacting API keys and excluding USER_INPUT typos.",
+            "id": "Memprioritaskan istilah jendela aktif, 21 glosarium inti, dan istilah sesi PLANNER_RESPONSE di atas direktori lama sambil menyensor kunci API serta mengecualikan typo USER_INPUT."
+          },
+          "tone": "brass"
+        },
+        {
+          "tag": "STAGE 3",
+          "title": {
+            "en": "Fail-Fast Multi-Provider Router & Circuit Breaker",
+            "id": "Router Multi-Provider Fail-Fast & Circuit Breaker"
+          },
+          "desc": {
+            "en": "Uses granular httpx timeouts (connect 5s, write 10s, adaptive WAV read 15-45s) with zero retry on TimeoutException, 5-min timeout / 20-min HTTP-429 cooldowns, and fallback across Gemini, NVIDIA NIM Whisper, and local int8 Whisper.",
+            "id": "Menggunakan timeout httpx granular (connect 5s, write 10s, baca WAV adaptif 15-45s) tanpa retry pada TimeoutException, cooldown 5 menit untuk timeout / 20 menit untuk HTTP-429, serta fallback Gemini, NVIDIA NIM Whisper, dan Whisper lokal int8."
+          },
+          "tone": "forest"
+        },
+        {
+          "tag": "STAGE 4",
+          "title": {
+            "en": "Deterministic Post-ASR Cleaner & Single-Pass O(N) Corrections",
+            "id": "Pembersih Pasca-ASR Deterministik & Koreksi O(N) Satu Lintasan"
+          },
+          "desc": {
+            "en": "Removes Indonesian-English hesitation fillers and stutters while preserving valid reduplications, then applies non-cascading phonetic corrections in 0.604 ms (Z3 SMT and Hypothesis verified).",
+            "id": "Menghapus filler ragu dan gagap Indonesia-Inggris sambil menjaga kata ulang valid, lalu menerapkan koreksi fonetik non-cascading dalam 0,604 ms (terverifikasi Z3 SMT dan Hypothesis)."
+          },
+          "tone": "emerald"
+        },
+        {
+          "tag": "STAGE 5",
+          "title": {
+            "en": "Instant Injection, Telemetry Log, and Async Auto-Learn",
+            "id": "Injeksi Instan, Log Telemetri, dan Auto-Learn Asinkron"
+          },
+          "desc": {
+            "en": "Pastes via xclip/xdotool or Android InputConnection.commitText(), logs latency/provider JSONL telemetry, and runs optional LLM vocabulary audits offline without blocking live dictation.",
+            "id": "Menempel teks lewat xclip/xdotool atau Android InputConnection.commitText(), mencatat telemetri latensi/provider JSONL, dan menjalankan audit kosakata LLM secara offline tanpa memblokir dikte langsung."
+          },
+          "tone": "emerald"
+        }
+      ]
+    },
+    {
+      "id": "vd-field-findings",
+      "type": "callout-cards",
+      "title": {
+        "en": "Four Empirical Failure Modes Discovered in Field Telemetry",
+        "id": "Empat Mode Kegagalan Empiris yang Ditemukan di Telemetri Lapangan"
+      },
+      "subtitle": {
+        "en": "Real production anomalies documented in docs/research/RESEARCH_NOTES.md with commit-level fixes",
+        "id": "Anomali produksi nyata yang didokumentasikan di docs/research/RESEARCH_NOTES.md beserta perbaikan per commit"
+      },
+      "cards": [
+        {
+          "heading": {
+            "en": "1. Real-Time LLM Cleanup Corrupts Technical Entities",
+            "id": "1. Pembersihan LLM Real-Time Merusak Entitas Teknis"
+          },
+          "eli5": {
+            "en": "Asking a second AI to polish every sentence sounded smart, but it quietly changed product names and added 1-6 seconds of waiting. Deterministic rules are faster and never invent words.",
+            "id": "Menyuruh AI kedua merapikan tiap kalimat terdengar pintar, tetapi diam-diam mengubah nama produk dan menambah jeda 1-6 detik. Aturan deterministik jauh lebih cepat dan tidak pernah mengarang kata."
+          },
+          "forensic": {
+            "en": "In the 11-session LLM cleanup trial (median +1.22s overhead), entry #175 dropped the prefix 'CV' from 'CV HMW Stuff' and entry #186 replaced 'NVIDIA Nemotron 3.5 Super VL' with 'NVIDIA NIM'. Commit f140175 disabled inline cleanup by default and retained O(N) deterministic cleaning.",
+            "id": "Pada uji cleanup LLM 11 sesi (overhead median +1,22s), entri #175 menghapus prefiks 'CV' dari 'CV HMW Stuff' dan entri #186 mengganti 'NVIDIA Nemotron 3.5 Super VL' menjadi 'NVIDIA NIM'. Commit f140175 menonaktifkan cleanup inline secara default dan mempertahankan pembersihan deterministik O(N)."
+          }
+        },
+        {
+          "heading": {
+            "en": "2. Glossary Prompt Bloat (~94 Terms) Drops Spoken Nouns",
+            "id": "2. Prompt Glosarium Berlebih (~94 Istilah) Menghapus Kata Benda"
+          },
+          "eli5": {
+            "en": "Stuffing almost 100 vocabulary words and strict filler-removal rules into the ASR prompt distracted the model into skipping real words. Capping the prompt to 28 prioritized terms restored faithfulness.",
+            "id": "Memasukkan hampir 100 kata kamus dan perintah hapus filler agresif ke prompt ASR membuat model justru melompati kata asli. Membatasi prompt ke 28 istilah terprioritas mengembalikan keutuhan teks."
+          },
+          "forensic": {
+            "en": "Entries #197 and #200 showed missing spoken nouns under ~94-term prompts with synthetic examples. Commit f140175 capped prompt glossary injection to max_prompt_terms=28 (active window -> 21 core terms -> dynamic session -> static).",
+            "id": "Entri #197 dan #200 menunjukkan hilangnya kata benda terucap saat memakai prompt ~94 istilah dengan contoh sintetis. Commit f140175 membatasi injeksi glosarium ke max_prompt_terms=28 (jendela aktif -> 21 istilah inti -> sesi dinamis -> statis)."
+          }
+        },
+        {
+          "heading": {
+            "en": "3. Self-Referential ASR Error Amplification in Context Cache",
+            "id": "3. Amplifikasi Galat ASR Swasirkular pada Cache Konteks"
+          },
+          "eli5": {
+            "en": "The context grabber accidentally read the user's own dictated messages instead of the AI's clean replies, feeding old speech typos right back into the next prompt.",
+            "id": "Pemanen konteks tidak sengaja membaca pesan dikte pengguna alih-alih balasan bersih AI, sehingga typo suara lama dipantulkan balik ke prompt berikutnya."
+          },
+          "forensic": {
+            "en": "harvest_session_terms() checked obj.get('response') on PLANNER_RESPONSE (actual schema field: 'content'), harvesting 0 AI replies while ingesting raw USER_INPUT typos ('Karsia', 'Kaktus', 'Collab' in #290). Commit aed44fe restricted harvesting to PLANNER_RESPONSE['content'] (min_count=2) and ranked sessions above workspace folders.",
+            "id": "harvest_session_terms() membaca obj.get('response') pada PLANNER_RESPONSE (field skema asli: 'content'), sehingga 0 balasan AI terpanen dan typo USER_INPUT ('Karsia', 'Kaktus', 'Collab' di #290) terserap. Commit aed44fe membatasi pemanenan pada PLANNER_RESPONSE['content'] (min_count=2) dan memprioritaskan sesi di atas folder workspace."
+          }
+        },
+        {
+          "heading": {
+            "en": "4. Stacked HTTP Timeouts Caused a 172.16s Freeze",
+            "id": "4. Timeout HTTP Bertumpuk Memicu Macet 172,16 Detik"
+          },
+          "eli5": {
+            "en": "A single 45-second timeout applied to multiple network stages and retried on timeout, turning one slow request into a 3-minute stall. Splitting timeouts and failing fast capped the worst case to 11.54 seconds.",
+            "id": "Satu timeout 45 detik berlaku di banyak tahap jaringan dan melakukan retry saat timeout, mengubah satu permintaan lambat menjadi macet 3 menit. Memecah timeout dan fail-fast memangkas kasus terburuk menjadi 11,54 detik."
+          },
+          "forensic": {
+            "en": "Entry #246 (26.16s audio) hung 172.161s and pushed #247 onto CPU faster-whisper-base (29.61s, 171% CPU, 480 MB RAM). Commit 1bf1ca4 introduced granular httpx.Timeout, adaptive WAV read bounds (15-45s), zero retry on TimeoutException, 5-min timeout cooldown, and a 20s nvidia-whisper cap.",
+            "id": "Entri #246 (audio 26,16s) macet 172,161s dan mendorong #247 ke CPU faster-whisper-base (29,61s, CPU 171%, RAM 480 MB). Commit 1bf1ca4 menerapkan httpx.Timeout granular, batas baca WAV adaptif (15-45s), tanpa retry pada TimeoutException, cooldown timeout 5 menit, dan batas 20s pada nvidia-whisper."
+          },
+          "codeSnippet": {
+            "label": "Adaptive WAV read timeout (src/voice_dictation/transcriber.py)",
+            "code": "read_timeout = min(max_timeout, max(15.0, est_sec * 0.5 + 12.0))"
+          }
+        }
+      ]
+    }
+  ],
+  "notes": [
+    {
+      "id": "voice-dictation-note-1",
+      "date": "2026-12-25",
+      "tag": "finding",
+      "title": {
+        "en": "Disabled inline LLM cleanup after entity corruption and capped glossary to 28 terms",
+        "id": "Menonaktifkan cleanup LLM inline akibat korupsi entitas dan membatasi glosarium ke 28 istilah"
+      },
+      "body": {
+        "en": "Field transcripts (#175, #186, #197, #200) showed that inline LLM rewriting corrupted model/entity names while ~94-term prompts dropped spoken nouns. Switching to a faithful 28-term prompt with deterministic O(N) cleaning eliminated entity substitution overhead.",
+        "id": "Transkrip lapangan (#175, #186, #197, #200) menunjukkan penulisan ulang LLM inline merusak nama model/entitas sedangkan prompt ~94 istilah menghilangkan kata benda. Beralih ke prompt faithful 28 istilah dengan pembersihan deterministik O(N) menghilangkan risiko substitusi entitas."
+      }
+    },
+    {
+      "id": "voice-dictation-note-2",
+      "date": "2026-12-25",
+      "tag": "experiment",
+      "title": {
+        "en": "Fail-fast adaptive HTTP timeouts cut P95 latency by 46.1% and max hang by 93.3%",
+        "id": "Timeout HTTP adaptif fail-fast memangkas latensi P95 46,1% dan hang maksimum 93,3%"
+      },
+      "body": {
+        "en": "Across 85 post-fix sessions (#249-#333), granular httpx timeouts without timeout retries plus 5-min/20-min cooldowns reduced P95 latency from 12.62s to 6.80s, P99 from 30.07s to 11.09s, and max latency from 172.16s to 11.54s.",
+        "id": "Pada 85 sesi pasca-fix (#249-#333), timeout httpx granular tanpa retry timeout ditambah cooldown 5/20 menit menurunkan latensi P95 dari 12,62s menjadi 6,80s, P99 dari 30,07s menjadi 11,09s, dan latensi maksimum dari 172,16s menjadi 11,54s."
+      }
+    },
+    {
+      "id": "voice-dictation-note-3",
+      "date": "2026-12-27",
+      "tag": "finding",
+      "title": {
+        "en": "Fixed self-referential ASR typo feedback loop in session context harvester",
+        "id": "Memperbaiki umpan balik typo ASR swasirkular pada pemanen konteks sesi"
+      },
+      "body": {
+        "en": "Updated harvest_session_terms() to read PLANNER_RESPONSE['content'] (min_count=2) instead of non-existent 'response', stopped harvesting USER_INPUT transcripts, and ranked active sessions above stale workspace folders.",
+        "id": "Memperbarui harvest_session_terms() agar membaca PLANNER_RESPONSE['content'] (min_count=2) alih-alih field 'response' yang tidak ada, menghentikan pemanenan transkrip USER_INPUT, dan menempatkan sesi aktif di atas folder workspace lama."
+      }
+    },
+    {
+      "id": "voice-dictation-note-4",
+      "date": "2026-12-28",
+      "tag": "architecture",
+      "title": {
+        "en": "Documented plug-and-play cross-platform architecture and 333-session research notes",
+        "id": "Mendokumentasikan arsitektur lintas-platform plug-and-play dan catatan riset 333 sesi"
+      },
+      "body": {
+        "en": "Added scripts/analyze_telemetry.py, docs/research/RESEARCH_NOTES.md, and docs/research/TECHNICAL_NOTES.md outlining BYOK onboarding (Gemini + NVIDIA NIM), optional downloadable offline Whisper (Tiny/Base/Small), Tauri v2 desktop shells, and periodic multi-LLM auto-learning with 3-layer safety gates.",
+        "id": "Menambahkan scripts/analyze_telemetry.py, docs/research/RESEARCH_NOTES.md, dan docs/research/TECHNICAL_NOTES.md yang merinci onboarding BYOK (Gemini + NVIDIA NIM), unduhan opsional Whisper offline (Tiny/Base/Small), shell desktop Tauri v2, serta auto-learn multi-LLM berkala dengan 3 lapis gerbang keamanan."
+      }
+    }
+  ],
+  "telemetry": {
+    "thinkpadLines": [
+      "> CORPUS  : 333 clips (170.46 min ID-EN)",
+      "> LATENCY : P50 2.53s | P95 6.80s (-46%)",
+      "> MAX HANG: 172.16s -> 11.54s (-93.3%)",
+      "> POSTPROC: 0.604 ms O(N) | 105+25 tests",
+      "> ANDROID : 45 KB zero-Gradle IME APK"
+    ],
+    "crtWaveform": {
+      "label": "VOICE-DICTATE ID-EN",
+      "stat": "P50 2.53s | RTF 0.131 | 0 MB",
+      "shape": "burst"
+    }
+  }
+}
