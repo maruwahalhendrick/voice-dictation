@@ -1,5 +1,7 @@
 {
   "protocol": "maruwahal-atelier/v1",
+  "portal": "maruwahal-open-rd",
+  "publish": true,
   "slug": "voice-dictation",
   "kind": "project",
   "shelfTier": 1,
@@ -493,5 +495,56 @@
       "stat": "P50 2.53s | RTF 0.131 | 0 MB",
       "shape": "burst"
     }
-  }
+  },
+  "futureWork": [
+    {
+      "id": "vd-fw-corpus",
+      "title": {
+        "en": "Multi-Speaker Labeled ID-EN Code-Switching Corpus & 5-Arm Ablation",
+        "id": "Korpus Berlabel Alih Kode ID-EN Multi-Pembicara & Ablasi 5-Konfigurasi"
+      },
+      "detail": {
+        "en": "Build a paired (audio.wav, ground_truth.txt, context) evaluation benchmark (60-100 clips for SINTA 3; 200-500 clips across 5+ speakers for Scopus Q3) and run controlled 5-arm ablation measuring WER, CER, Term Error Rate, Entity-Corruption Rate, and Wilcoxon significance.",
+        "id": "Membangun benchmark evaluasi berpasangan (audio.wav, ground_truth.txt, konteks) sebanyak 60-100 klip untuk SINTA 3 (atau 200-500 klip pada 5+ pembicara untuk Scopus Q3) dan menjalankan ablasi terkontrol 5 konfigurasi untuk mengukur WER, CER, Term Error Rate, Entity-Corruption Rate, dan uji Wilcoxon."
+      },
+      "scope": "open-problem",
+      "openForContributors": true
+    },
+    {
+      "id": "vd-fw-autolearn",
+      "title": {
+        "en": "Asynchronous Periodic Multi-LLM Auto-Learning with 3-Layer Safety Gate",
+        "id": "Auto-Learning Multi-LLM Berkala Asinkron dengan 3 Lapis Gerbang Keamanan"
+      },
+      "detail": {
+        "en": "Extend learner.py to audit history and implicit post-paste user edits periodically via Google AI Studio (Gemini) or NVIDIA NIM (Nemotron 3.5 Super VL) behind lexical, non-cascading invariant, and review/undo gates.",
+        "id": "Mengembangkan learner.py agar mengaudit histori dan suntingan implisit pengguna secara berkala melalui Google AI Studio (Gemini) atau NVIDIA NIM (Nemotron 3.5 Super VL) di balik gerbang leksikal, invarian non-cascading, serta review/undo."
+      },
+      "scope": "optimization",
+      "openForContributors": true
+    },
+    {
+      "id": "vd-fw-crossplatform",
+      "title": {
+        "en": "Plug-and-Play Tauri v2 Desktop Shell & Optional Offline Whisper Downloads",
+        "id": "Shell Desktop Tauri v2 Plug-and-Play & Unduhan Opsional Whisper Offline"
+      },
+      "detail": {
+        "en": "Deliver zero-CLI BYOK onboarding across Linux (X11/Wayland), Windows, macOS, and Android with optional SHA-256 verified GGML Whisper downloads (Tiny/Base/Small) and domain starter glossaries.",
+        "id": "Menghadirkan onboarding BYOK tanpa CLI lintas Linux (X11/Wayland), Windows, macOS, dan Android dengan unduhan opsional GGML Whisper terverifikasi SHA-256 (Tiny/Base/Small) dan glosarium pemula per domain."
+      },
+      "scope": "exploratory",
+      "openForContributors": true
+    }
+  ],
+  "contributors": [
+    {
+      "name": "Maruwahal Hendrick",
+      "github": "maruwahalhendrick",
+      "role": {
+        "en": "Lead Researcher & Systems Engineer",
+        "id": "Peneliti Utama & Insinyur Sistem"
+      }
+    }
+  ]
 }
